@@ -82,6 +82,8 @@ pub struct Plugin {
     internal: Sender<Internal>,
     loading: bool,
     reload_again: bool,
+    /// Pages de réglage ouvertes : elles reçoivent l'état après chaque chargement.
+    pi_open: std::collections::HashSet<String>,
 }
 
 fn wrap_title(label: &str, width: usize, lines: usize) -> String {
@@ -124,6 +126,7 @@ impl Plugin {
             internal,
             loading: false,
             reload_again: false,
+            pi_open: Default::default(),
         }
     }
 
@@ -195,6 +198,10 @@ impl Plugin {
                     }
                 }
                 self.refresh_all();
+                let open: Vec<String> = self.pi_open.iter().cloned().collect();
+                for ctx in open {
+                    self.send_pi(&ctx);
+                }
                 if std::mem::take(&mut self.reload_again) {
                     self.start_loading();
                 }
@@ -332,6 +339,7 @@ impl Plugin {
             }
             "willDisappear" => {
                 self.engine.release(&ctx_id);
+                self.pi_open.remove(&ctx_id);
                 self.contexts.remove(&ctx_id);
             }
             "didReceiveSettings" => {
@@ -347,7 +355,13 @@ impl Plugin {
                 self.up(&ctx_id, now);
             }
             "dialRotate" => self.rotate(&ctx_id, payload["ticks"].as_i64().unwrap_or(0)),
-            "propertyInspectorDidAppear" => self.send_pi(&ctx_id),
+            "propertyInspectorDidAppear" => {
+                self.pi_open.insert(ctx_id.clone());
+                self.send_pi(&ctx_id);
+            }
+            "propertyInspectorDidDisappear" => {
+                self.pi_open.remove(&ctx_id);
+            }
             "sendToPlugin" => self.on_pi(&ctx_id, payload),
             "systemDidWakeUp" => self.engine.release_all(),
             _ => {}
@@ -468,7 +482,10 @@ impl Plugin {
 
     fn on_pi(&mut self, ctx_id: &str, payload: &Value) {
         match payload["event"].as_str().unwrap_or_default() {
-            "pret" => self.send_pi(ctx_id),
+            "pret" => {
+                self.pi_open.insert(ctx_id.to_string());
+                self.send_pi(ctx_id);
+            }
             "config" => {
                 let Ok(mut cfg) = serde_json::from_value::<Config>(payload["config"].clone()) else { return };
                 cfg.sanitize();
