@@ -145,6 +145,27 @@ def p_panneau(d, k):
     trait(d, [(10, 15), (13, 10)], k, BLANC, 1.5)
 
 
+def p_telemetrie(d, k):
+    import math
+    pts_arc = [(10 + 7 * math.cos(math.radians(a)), 12 + 7 * math.sin(math.radians(a))) for a in range(150, 391, 8)]
+    trait(d, pts_arc, k, BLANC, 1.6)
+    trait(d, [(10, 12), (13.5, 7.5)], k, BLANC, 1.6)
+    d.ellipse(pts([(8.6, 10.6), (11.4, 13.4)], k), fill=BLANC)
+
+
+def telemetrie(size, name):
+    import math
+    k = size * SS / 144
+    img = canvas(size, FOND + (255,))
+    d = ImageDraw.Draw(img)
+    coins(d, k, CYAN_DOUX, 5)
+    fond = [(72 + 44 * math.cos(math.radians(a)), 76 + 44 * math.sin(math.radians(a))) for a in range(135, 406, 3)]
+    trait(d, fond, k, (29, 42, 58), 9)
+    plein = [(72 + 44 * math.cos(math.radians(a)), 76 + 44 * math.sin(math.radians(a))) for a in range(135, 316, 3)]
+    trait(d, plein, k, CYAN, 9)
+    fini(img, size, name)
+
+
 def p_categorie(d, k):
     trait(d, quad((3, 15), (10, 4), (17, 15)), k, BLANC, 1.7)
     trait(d, [(3, 15), (17, 15)], k, BLANC, 1.7)
@@ -157,10 +178,11 @@ if __name__ == "__main__":
     for s, suffixe in ((1, ""), (2, "@2x")):
         logo(256 * s, f"plugin{suffixe}")
         picto(28 * s, f"categorie{suffixe}", p_categorie)
-        for nom, f in (("fonction", p_fonction), ("bascule", p_bascule), ("molette", p_molette), ("panneau", p_panneau)):
+        for nom, f in (("fonction", p_fonction), ("bascule", p_bascule), ("molette", p_molette), ("panneau", p_panneau), ("telemetrie", p_telemetrie)):
             picto(20 * s, f"action-{nom}{suffixe}", f)
         touche(72 * s, f"touche{suffixe}", CYAN_DOUX)
         touche(72 * s, f"bascule-off{suffixe}", GRIS, barre=(42, 52, 68))
         touche(72 * s, f"bascule-on{suffixe}", CYAN, barre=CYAN, lueur=True)
         molette(72 * s, f"molette{suffixe}")
+        telemetrie(72 * s, f"telemetrie{suffixe}")
     print("Icônes écrites dans", OUT)

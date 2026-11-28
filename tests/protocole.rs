@@ -261,3 +261,156 @@ fn dialogue_avec_le_stream_deck() {
     assert!(log.contains("3 fonctions"), "{log}");
     std::fs::remove_dir_all(root).ok();
 }
+
+// ---------------------------------------------------------------------------
+// Télémétrie : faux Star Citizen (serveur gRPC sur HTTP/2) + faux Stream Deck
+// ---------------------------------------------------------------------------
+
+fn pb_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+fn pb_bytes(out: &mut Vec<u8>, num: u64, b: &[u8]) {
+    pb_varint(out, (num << 3) | 2);
+    pb_varint(out, b.len() as u64);
+    out.extend_from_slice(b);
+}
+fn pb_f32(out: &mut Vec<u8>, num: u64, v: f32) {
+    pb_varint(out, (num << 3) | 5);
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+/// Trame : santé 87/100 et boucliers du vaisseau à 75 %.
+fn trame() -> Vec<u8> {
+    let mut gauge = Vec::new();
+    pb_f32(&mut gauge, 1, 87.0);
+    pb_f32(&mut gauge, 2, 100.0);
+    let mut vitals = Vec::new();
+    pb_bytes(&mut vitals, 1, &gauge);
+    let mut actor = Vec::new();
+    pb_bytes(&mut actor, 1, &vitals);
+    let mut shields = Vec::new();
+    pb_f32(&mut shields, 1, 0.75);
+    let mut state = Vec::new();
+    pb_bytes(&mut state, 10, &shields);
+    let mut vehicle = Vec::new();
+    pb_bytes(&mut vehicle, 2, &state);
+    let mut root = Vec::new();
+    pb_bytes(&mut root, 3, &vehicle);
+    pb_bytes(&mut root, 6, &actor);
+    root
+}
+
+fn h2_frame(out: &mut Vec<u8>, kind: u8, flags: u8, stream: u32, payload: &[u8]) {
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes()[1..]);
+    out.push(kind);
+    out.push(flags);
+    out.extend_from_slice(&stream.to_be_bytes());
+    out.extend_from_slice(payload);
+}
+
+/// Faux jeu : accepte une connexion et diffuse `trame()` toutes les 100 ms
+/// pendant `duree`, puis coupe.
+fn faux_jeu(duree: Duration) -> u16 {
+    use std::io::{Read, Write};
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut pre = [0u8; 24];
+        c.read_exact(&mut pre).unwrap();
+        loop {
+            let mut h = [0u8; 9];
+            c.read_exact(&mut h).unwrap();
+            let len = u32::from_be_bytes([0, h[0], h[1], h[2]]) as usize;
+            let mut p = vec![0u8; len];
+            c.read_exact(&mut p).unwrap();
+            if h[3] == 0 && h[4] & 1 != 0 {
+                break;
+            }
+        }
+        let mut out = Vec::new();
+        h2_frame(&mut out, 4, 0, 0, &[]);
+        h2_frame(&mut out, 1, 4, 1, &[0x88]);
+        c.write_all(&out).unwrap();
+        let fin = Instant::now() + duree;
+        while Instant::now() < fin {
+            let m = trame();
+            let mut grpc = vec![0];
+            grpc.extend_from_slice(&(m.len() as u32).to_be_bytes());
+            grpc.extend_from_slice(&m);
+            let mut out = Vec::new();
+            h2_frame(&mut out, 0, 0, 1, &grpc);
+            if c.write_all(&out).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut out = Vec::new();
+        h2_frame(&mut out, 7, 0, 0, &[0; 8]); // GOAWAY : le jeu se ferme
+        let _ = c.write_all(&out);
+    });
+    port
+}
+
+fn decode_url(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn telemetrie_du_jeu_sur_touches_et_molettes() {
+    let jeu = faux_jeu(Duration::from_secs(2));
+    let root = std::env::temp_dir().join(format!("passerelle-tele-{}", std::process::id()));
+    let appdata = root.join("appdata");
+    std::fs::create_dir_all(appdata.join("Passerelle")).unwrap();
+    std::fs::write(appdata.join("Passerelle").join("config.json"), json!({"telemetrie_port": jeu}).to_string()).unwrap();
+    let (mut child, mut deck) = lancer(&appdata);
+    deck.expect("enregistrement", |v| v["event"] == "registerPlugin");
+
+    // Touche : santé en jauge.
+    deck.send(json!({"event": "willAppear", "action": "org.illama.passerelle.telemetrie", "context": "T1",
+        "payload": {"controller": "Keypad", "settings": {"champ": "actor.vitals.health.current"}}}));
+    let img = deck.expect("jauge de santé", |v| {
+        v["event"] == "setImage" && v["context"] == "T1" && decode_url(v["payload"]["image"].as_str().unwrap_or("")).contains(">87<")
+    });
+    let svg = decode_url(img["payload"]["image"].as_str().unwrap());
+    assert!(svg.contains("Santé") && svg.contains("stroke-dasharray"), "{svg}");
+
+    // Molette du Galleon : boucliers sur l'écran.
+    deck.send(json!({"event": "willAppear", "action": "org.illama.passerelle.telemetrie", "context": "T2",
+        "payload": {"controller": "Encoder", "settings": {"champ": "vehicle.state.shields.level", "titre": "Boucliers"}}}));
+    let fb = deck.expect("boucliers sur l'écran", |v| v["event"] == "setFeedback" && v["context"] == "T2" && v["payload"]["valeur"]["value"] == "75\u{202F}%");
+    assert_eq!(fb["payload"]["barre"]["value"], 75.0);
+    assert_eq!(fb["payload"]["titre"], "Boucliers");
+
+    // Page de réglage : liste des valeurs avec la valeur en direct.
+    deck.send(json!({"event": "sendToPlugin", "action": "org.illama.passerelle.telemetrie", "context": "T1", "payload": {"event": "pret"}}));
+    let pi = deck.expect("page télémétrie", |v| v["payload"]["event"] == "telemetrie" && v["payload"]["etat"] == "connecte");
+    let perso = &pi["payload"]["champs"][0];
+    assert_eq!(perso["g"], "Personnage");
+    assert_eq!(perso["a"][0]["k"], "87");
+
+    // Le jeu se ferme : la touche l'indique.
+    deck.expect("jeu fermé", |v| {
+        v["event"] == "setImage" && v["context"] == "T1" && decode_url(v["payload"]["image"].as_str().unwrap_or("")).contains("Hors jeu")
+    });
+
+    deck.ws.close(None).ok();
+    let _ = child.wait();
+    std::fs::remove_dir_all(root).ok();
+}

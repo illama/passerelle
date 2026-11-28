@@ -1,6 +1,6 @@
 [package]
 name = "passerelle"
-version = "1.0.2"
+version = "1.1.0"
 edition = "2024"
 description = "Passerelle : plugin Stream Deck pour Star Citizen"
 license = "MIT"

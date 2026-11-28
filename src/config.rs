@@ -15,11 +15,13 @@ pub struct Config {
     pub duree_appui_ms: u64,
     /// Chemins imposés : canal → Data.p4k (ou dossier du canal).
     pub chemins: Vec<(String, PathBuf)>,
+    /// Port local de la télémétrie du jeu.
+    pub telemetrie_port: u16,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { canal: "auto".into(), langue: "auto".into(), duree_appui_ms: 60, chemins: Vec::new() }
+        Self { canal: "auto".into(), langue: "auto".into(), duree_appui_ms: 60, chemins: Vec::new(), telemetrie_port: crate::telemetrie::DEFAULT_PORT }
     }
 }
 
@@ -50,6 +52,9 @@ impl Config {
 
     pub fn sanitize(&mut self) {
         self.duree_appui_ms = self.duree_appui_ms.clamp(20, 500);
+        if self.telemetrie_port < 1024 {
+            self.telemetrie_port = crate::telemetrie::DEFAULT_PORT;
+        }
         self.canal = self.canal.trim().to_ascii_uppercase();
         if self.canal.is_empty() || self.canal == "AUTO" {
             self.canal = "auto".into();

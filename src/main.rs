@@ -5,6 +5,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod affichage;
 mod catalogue;
 mod charge;
 mod config;
@@ -16,7 +17,9 @@ mod journal;
 mod keys;
 mod p4k;
 mod plugin;
+mod proto;
 mod son;
+mod telemetrie;
 mod xml;
 
 use std::io::ErrorKind;
@@ -57,10 +60,46 @@ fn diagnostic(p4k: &str) -> i32 {
     }
 }
 
+/// `passerelle --telemetrie [StarCitizen.exe] [port]` : se connecte à la
+/// télémétrie du jeu pendant 10 s et affiche ce qu'elle envoie.
+fn diagnostic_telemetrie(args: &[String]) -> i32 {
+    let exe = args.iter().find(|a| a.to_ascii_lowercase().ends_with(".exe") && !a.to_ascii_lowercase().ends_with("passerelle.exe"));
+    let port = args.iter().filter_map(|a| a.parse::<u16>().ok()).next().unwrap_or(telemetrie::DEFAULT_PORT);
+    let (schema, source) = telemetrie::load_schema(exe.map(std::path::Path::new), &std::env::temp_dir());
+    println!("Schéma : {source}");
+    println!("Connexion à 127.0.0.1:{port}…");
+    let fin = std::time::Instant::now() + Duration::from_secs(10);
+    let mut fusion = telemetrie::Fusion::default();
+    let mut n = 0;
+    let r = telemetrie::stream(port, Duration::from_secs(2), |m| {
+        fusion.push(&schema, m, std::time::Instant::now());
+        n += 1;
+    }, || std::time::Instant::now() > fin);
+    if let Err(e) = r {
+        println!("Échec : {e}");
+        if e.kind() == ErrorKind::ConnectionRefused {
+            println!("Le jeu n'écoute pas : lancez-le après `setx GRPC_CLIENT_SERVER_ENABLED true` (4.10.3)");
+            println!("ou avec `server.game.telemetry.enabled = 1` dans user.cfg (5.0), lanceur RSI fermé puis relancé.");
+        }
+        return 1;
+    }
+    let snap = fusion.snapshot(std::time::Instant::now());
+    println!("{n} messages reçus, {} valeurs :", snap.values.len());
+    let mut cles: Vec<_> = snap.values.iter().collect();
+    cles.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, v) in cles {
+        println!("  {k:<70} {v:?}");
+    }
+    0
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(p) = arg(&args, "--lire") {
         std::process::exit(diagnostic(&p));
+    }
+    if args.iter().any(|a| a == "--telemetrie") {
+        std::process::exit(diagnostic_telemetrie(&args));
     }
 
     journal::init();
@@ -93,7 +132,9 @@ fn main() {
     let engine = engine::Engine::start(input::SystemSink, 60);
     let son = son::Son::start();
     let (tx, rx) = channel();
-    let mut plugin = plugin::Plugin::new(engine, son, tx.clone());
+    let tele = telemetrie::Controle::new();
+    telemetrie::start(tele.clone(), config::data_dir(), tx.clone());
+    let mut plugin = plugin::Plugin::new(engine, son, tx.clone(), tele);
     plugin.start_loading();
 
     // Surveillance légère (quelques `stat` toutes les 3 s) du profil et de l'archive.

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Passerelle — Télémétrie</title>
+<link rel="stylesheet" href="style.css">
+<script src="commun.js"></script>
+</head>
+<body>
+<div id="tele" class="statut">… Connexion</div>
+<div class="ligne"><label>Valeur</label><div id="champ"></div></div>
+<div id="detailsChamp" class="details"></div>
+<div class="ligne"><label>Titre</label><input type="text" id="titre" placeholder="Automatique"></div>
+<h2>Alerte (rouge et clignotement)</h2>
+<div id="seuilsNum">
+  <div class="ligne"><label>Si inférieur à</label><input type="text" id="sous" placeholder="—"></div>
+  <div class="ligne"><label>Si supérieur à</label><input type="text" id="sur" placeholder="—"></div>
+  <p class="aide">Pour une jauge (santé, boucliers…), le seuil porte sur le pourcentage. Sans seuil, les jauges passent orange sous 25 % et rouge sous 10 %.</p>
+</div>
+<div id="seuilsBool" class="ligne" style="display:none"><label>Si</label>
+  <select id="si"><option value="">Jamais</option><option value="vrai">Oui / allumé</option><option value="faux">Non / éteint</option></select>
+</div>
+<h2>Appui sur la touche (facultatif)</h2>
+<div class="ligne"><label>Fonction</label><div id="fonction"></div></div>
+<div class="ligne"><label>Son</label><div id="son"></div></div>
+<h2>Télémétrie du jeu</h2>
+<p class="aide">Star Citizen 4.10.3 et plus récent : le jeu publie ces valeurs sur votre PC (port <span id="port">2942</span>). Elle est désactivée par défaut.</p>
+<div class="boutons"><button id="activer">Activer la télémétrie du jeu</button></div>
+<p id="activation" class="aide"></p>
+<script>
+let champs = [];
+let etatTele = null;
+const choixChamp = selecteur($("#champ"), {
+  cle: "champ",
+  source: () => champs,
+  invite: "Choisir une valeur…",
+  vide: "Liste en cours de chargement…",
+  details: (zone, a) => {
+    zone.append(el("b", "", a.l), el("div", "d", a.g));
+    zone.append(el("span", "t", a.k ? "En ce moment : " + a.k : "Pas de valeur en ce moment"));
+  },
+});
+selecteur($("#fonction"), { cle: "fonction", invite: "Aucune" });
+const son = champFichier($("#son"), ".wav,.mp3", "", (v) => PI.enregistrer({ son: v }));
+$("#titre").onchange = (e) => PI.enregistrer({ titre: e.target.value.trim() });
+$("#sous").onchange = (e) => PI.enregistrer({ alerteSous: e.target.value.trim() });
+$("#sur").onchange = (e) => PI.enregistrer({ alerteSur: e.target.value.trim() });
+$("#si").onchange = (e) => PI.enregistrer({ alerteSi: e.target.value });
+$("#activer").onclick = () => { $("#activation").textContent = "…"; PI.plugin({ event: "activerTelemetrie" }); };
+
+function afficherTele() {
+  const z = $("#tele");
+  if (!etatTele) return;
+  if (etatTele === "connecte") { z.className = "statut pret"; z.textContent = "✔ Connecté au jeu"; }
+  else if (etatTele === "erreur") { z.className = "statut erreur"; z.textContent = "⚠ Télémétrie : " + (PI.dernierDetail || "erreur"); }
+  else { z.className = "statut"; z.textContent = "… Jeu non connecté : lancez Star Citizen avec la télémétrie activée (bouton en bas)."; }
+}
+
+PI.sur((p) => {
+  if (p.event === "telemetrie") {
+    champs = p.champs || [];
+    etatTele = p.etat;
+    PI.dernierDetail = p.detail;
+    $("#port").textContent = p.port;
+    afficherTele();
+    choixChamp.dessiner();
+  }
+  if (p.event === "activation") $("#activation").textContent = p.message;
+  const a = choixChamp.actuel();
+  const booleen = !!(a && a.b);
+  $("#seuilsNum").style.display = booleen ? "none" : "";
+  $("#seuilsBool").style.display = booleen ? "" : "none";
+  son.set(PI.settings.son);
+  for (const [id, cle] of [["#titre", "titre"], ["#sous", "alerteSous"], ["#sur", "alerteSur"]]) {
+    if (document.activeElement !== $(id)) $(id).value = PI.settings[cle] || "";
+  }
+  $("#si").value = PI.settings.alerteSi || "";
+});
+</script>
+</body>
+</html>

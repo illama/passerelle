@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+  "id": "passerelle.telemetrie",
+  "items": [
+    { "key": "titre", "type": "text", "rect": [8, 6, 184, 26], "font": { "size": 17, "weight": 400 }, "alignment": "center", "color": "#9fb8d0", "text-overflow": "ellipsis" },
+    { "key": "valeur", "type": "text", "rect": [8, 34, 184, 42], "font": { "size": 30, "weight": 700 }, "alignment": "center", "color": "#ffffff", "text-overflow": "ellipsis" },
+    { "key": "barre", "type": "bar", "rect": [24, 82, 152, 8], "value": 0, "range": { "min": 0, "max": 100 }, "bar_bg_c": "#1d2a3a", "bar_fill_c": "#3fd0ff", "border_w": 0 }
+  ]
+}

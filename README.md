@@ -20,8 +20,43 @@ Compatible avec tous les Stream Deck, y compris les modèles à molettes et écr
 - **Molette** (Stream Deck +, Galleon 100 SD) : une fonction par sens de rotation et une à l'appui
   (zoom, puissance moteurs / boucliers, cibles…), avec les libellés sur l'écran au-dessus.
   « Fonction » et « Bascule » se placent aussi sur une molette.
+- **Télémétrie** : affiche une valeur du jeu **en direct**, en jauge, en texte ou en voyant,
+  avec seuils d'alerte (rouge clignotant). Sur une touche ou sur l'écran d'une molette.
+  Un appui peut aussi déclencher une fonction du jeu.
 - **Panneau** : canal (LIVE, HOTFIX, PTU, EPTU, TECH-PREVIEW), langue, durée d'appui,
   chemins manuels. Un appui relit les raccourcis.
+
+## Télémétrie : ce qui peut s'afficher
+
+Depuis la 4.10.3, Star Citizen publie son état sur votre PC (service local, port 2942).
+C'est le jeu qui fournit ces données : rien n'est lu en mémoire.
+
+| Catégorie | Valeurs |
+| --- | --- |
+| Personnage | santé, oxygène, faim, soif, température corporelle, pouls, intoxication, gravité, pression, posture, rôle, siège, solde aUEC |
+| Environnement | radiation ambiante, température extérieure, air respirable |
+| Vaisseau | nom, constructeur, type, coque, boucliers (global et par face), mode NAV/SCM, saut quantique prêt, lumières, portes, verrouillage |
+| Vol | vitesse, hydrogène, carburant quantique, G, boost (réserve, actif, critique), altitude, altitude radar, vitesse verticale, densité atmosphérique, cap, posé, train, VTOL, transformation |
+| Aides de vol | couplé, ESP, compensation de gravité, G-safe, croisière, limiteur, assistances, stabilité, vent, IFCS, prédiction de trajectoire, amplification de lumière |
+| Alimentation | centrales, moteurs, armes, refroidisseurs, support de vie, gravité, capteurs, boucliers |
+| Voyants d'alerte | alimentation, armes, propulseurs, boucliers, refroidissement, quantum, radar, proximité, impact, missile |
+| Armes | préréglage, leurres et brouilleurs restants, cardans, tir alterné |
+| Événements | mort, à terre, réapparition, assis / debout |
+
+Toute autre valeur envoyée par le jeu (nouveautés d'un patch) apparaît aussi dans la liste.
+La description des données est lue dans `StarCitizen.exe` : un patch qui ajoute des
+valeurs ne demande pas de mise à jour de Passerelle.
+
+**Activer la télémétrie** (une fois) : bouton « Activer la télémétrie du jeu » dans la page
+de réglage de l'action, ou à la main :
+
+```bat
+setx GRPC_CLIENT_SERVER_ENABLED true
+```
+
+puis fermez complètement le jeu **et le lanceur RSI** (icône près de l'horloge comprise) et
+relancez. En 5.0, c'est la ligne `server.game.telemetry.enabled = 1` dans `user.cfg`
+(le bouton l'ajoute aussi).
 
 ## Points forts
 
@@ -64,6 +99,12 @@ Diagnostic sur une vraie installation (Windows) :
 
 ```sh
 passerelle.exe --lire "C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Data.p4k"
+```
+
+Diagnostic de la télémétrie (jeu lancé) :
+
+```sh
+passerelle.exe --telemetrie "C:\…\StarCitizen\LIVE\Bin64\StarCitizen.exe"
 ```
 
 Journal : `%APPDATA%\Passerelle\passerelle.log`.

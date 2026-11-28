@@ -14,6 +14,7 @@ use crate::engine::{Engine, Plan, plan_for};
 use crate::install::{self, Install};
 use crate::keys::{self, Input};
 use crate::son::Son;
+use crate::{affichage, telemetrie};
 
 pub const PREFIX: &str = "org.illama.passerelle.";
 
@@ -23,6 +24,7 @@ enum Kind {
     Bascule,
     Molette,
     Panneau,
+    Telemetrie,
 }
 
 impl Kind {
@@ -32,6 +34,7 @@ impl Kind {
             "bascule" => Kind::Bascule,
             "molette" => Kind::Molette,
             "panneau" => Kind::Panneau,
+            "telemetrie" => Kind::Telemetrie,
             _ => return None,
         })
     }
@@ -57,6 +60,7 @@ impl Ctx {
 pub enum Internal {
     Loaded { installs: Vec<Install>, result: Result<(Install, charge::Loaded), String> },
     Tick,
+    Telemetrie(crate::telemetrie::Message),
 }
 
 #[derive(Default)]
@@ -84,6 +88,14 @@ pub struct Plugin {
     reload_again: bool,
     /// Pages de réglage ouvertes : elles reçoivent l'état après chaque chargement.
     pi_open: std::collections::HashSet<String>,
+    // Télémétrie du jeu
+    tele: Arc<telemetrie::Controle>,
+    tele_snap: Option<Arc<telemetrie::Snapshot>>,
+    tele_etat: (telemetrie::Etat, String),
+    /// Dernier dessin envoyé par touche (on n'envoie que les changements).
+    tele_dernier: HashMap<String, String>,
+    tele_pi_envoi: Instant,
+    debut: Instant,
 }
 
 fn wrap_title(label: &str, width: usize, lines: usize) -> String {
@@ -107,10 +119,11 @@ fn wrap_title(label: &str, width: usize, lines: usize) -> String {
 }
 
 impl Plugin {
-    pub fn new(engine: Engine, son: Son, internal: Sender<Internal>) -> Self {
+    pub fn new(engine: Engine, son: Son, internal: Sender<Internal>, tele: Arc<telemetrie::Controle>) -> Self {
         let mut cfg = Config::load();
         cfg.sanitize();
         engine.set_stroke_ms(cfg.duree_appui_ms);
+        tele.port.store(cfg.telemetrie_port, std::sync::atomic::Ordering::Relaxed);
         Self {
             out: Vec::new(),
             cfg,
@@ -127,6 +140,12 @@ impl Plugin {
             loading: false,
             reload_again: false,
             pi_open: Default::default(),
+            tele,
+            tele_snap: None,
+            tele_etat: (telemetrie::Etat::Absent, String::new()),
+            tele_dernier: HashMap::new(),
+            tele_pi_envoi: Instant::now(),
+            debut: Instant::now(),
         }
     }
 
@@ -190,6 +209,9 @@ impl Plugin {
                         };
                         self.pi_groups = Some(Arc::new(pi_groups(&c)));
                         self.catalogue = Some(Arc::new(c));
+                        if let Ok(mut exe) = self.tele.exe.lock() {
+                            *exe = Some(inst.dir.join("Bin64").join("StarCitizen.exe"));
+                        }
                         self.current = Some(inst);
                     }
                     Err(e) => {
@@ -204,6 +226,34 @@ impl Plugin {
                 }
                 if std::mem::take(&mut self.reload_again) {
                     self.start_loading();
+                }
+            }
+            Internal::Telemetrie(telemetrie::Message::Donnees(snap)) => {
+                self.tele_snap = Some(snap);
+                self.refresh_telemetrie(false);
+                // Pages de télémétrie ouvertes : valeurs en direct, une fois par seconde.
+                if self.tele_pi_envoi.elapsed() >= Duration::from_secs(1) {
+                    self.tele_pi_envoi = Instant::now();
+                    let ouvertes: Vec<String> = self
+                        .pi_open
+                        .iter()
+                        .filter(|c| self.contexts.get(*c).is_some_and(|x| x.kind == Kind::Telemetrie))
+                        .cloned()
+                        .collect();
+                    for c in ouvertes {
+                        self.send_pi_telemetrie(&c);
+                    }
+                }
+            }
+            Internal::Telemetrie(telemetrie::Message::Etat(etat, detail)) => {
+                crate::log!("Télémétrie : {etat:?} {detail}");
+                self.tele_etat = (etat, detail);
+                self.refresh_telemetrie(true);
+                let ouvertes: Vec<String> = self.pi_open.iter().cloned().collect();
+                for c in ouvertes {
+                    if self.contexts.get(&c).is_some_and(|x| x.kind == Kind::Telemetrie) {
+                        self.send_pi_telemetrie(&c);
+                    }
                 }
             }
             Internal::Tick => {
@@ -303,6 +353,10 @@ impl Plugin {
                 let payload = json!({"titre": titre, "gauche": format!("◀ {}", short(&g, self)), "droite": format!("{} ▶", short(&d, self))});
                 self.send(json!({"event": "setFeedback", "context": ctx_id, "payload": payload}));
             }
+            Kind::Telemetrie => {
+                self.tele_dernier.remove(ctx_id);
+                self.refresh_telemetrie(false);
+            }
             Kind::Panneau => {
                 let title = match self.status.state {
                     "pret" => format!("{}\n{}", self.current.as_ref().map_or("", |i| i.channel.as_str()), self.catalogue.as_ref().map_or(0, |c| c.actions.len())),
@@ -346,11 +400,13 @@ impl Plugin {
                 let encoder = payload["controller"].as_str() == Some("Encoder");
                 let settings = payload["settings"].clone();
                 self.contexts.insert(ctx_id.clone(), Ctx { kind, encoder, settings, pressed: None });
+                self.update_tele_voulu();
                 self.refresh(&ctx_id);
             }
             "willDisappear" => {
                 self.engine.release(&ctx_id);
                 self.pi_open.remove(&ctx_id);
+                self.tele_dernier.remove(&ctx_id);
                 self.contexts.remove(&ctx_id);
             }
             "didReceiveSettings" => {
@@ -391,9 +447,10 @@ impl Plugin {
         let (kind, id) = match ctx.kind {
             Kind::Fonction => (Kind::Fonction, ctx.s("fonction").to_string()),
             Kind::Molette => (Kind::Molette, ctx.s("appui").to_string()),
+            Kind::Telemetrie => (Kind::Telemetrie, ctx.s("fonction").to_string()),
             _ => return,
         };
-        if kind == Kind::Molette && id.is_empty() {
+        if matches!(kind, Kind::Molette | Kind::Telemetrie) && id.is_empty() {
             return;
         }
         match self.resolve(&id) {
@@ -409,7 +466,7 @@ impl Plugin {
         let Some(ctx) = self.contexts.get_mut(ctx_id) else { return };
         let held = ctx.pressed.take().map(|t| now.duration_since(t)).unwrap_or_default();
         match ctx.kind {
-            Kind::Fonction | Kind::Molette => self.engine.release(ctx_id),
+            Kind::Fonction | Kind::Molette | Kind::Telemetrie => self.engine.release(ctx_id),
             Kind::Panneau => {
                 self.force_rebuild();
                 self.send(json!({"event": "showOk", "context": ctx_id}));
@@ -468,6 +525,19 @@ impl Plugin {
 
     fn send_pi(&mut self, ctx_id: &str) {
         let Some(ctx) = self.contexts.get(ctx_id) else { return };
+        if ctx.kind == Kind::Telemetrie {
+            // Liste des fonctions (pour « fonction à l'appui ») puis valeurs de télémétrie.
+            let groups = self.pi_groups.clone();
+            let msg = format!(
+                r#"{{"event":"sendToPropertyInspector","context":{},"payload":{{"event":"catalogue","statut":{},"groupes":{}}}}}"#,
+                Value::from(ctx_id),
+                self.status_json(),
+                groups.as_deref().map_or("[]", String::as_str)
+            );
+            self.out.push(msg);
+            self.send_pi_telemetrie(ctx_id);
+            return;
+        }
         if ctx.kind == Kind::Panneau {
             let langues = self.current.as_ref().map(available_languages).unwrap_or_default();
             let payload = json!({
@@ -502,6 +572,7 @@ impl Plugin {
                 cfg.sanitize();
                 let reload = cfg.canal != self.cfg.canal || cfg.langue != self.cfg.langue || cfg.chemins != self.cfg.chemins;
                 self.engine.set_stroke_ms(cfg.duree_appui_ms);
+                self.tele.port.store(cfg.telemetrie_port, std::sync::atomic::Ordering::Relaxed);
                 cfg.save();
                 self.cfg = cfg;
                 if reload {
@@ -536,6 +607,12 @@ impl Plugin {
                 self.force_rebuild();
                 self.send_pi(ctx_id);
             }
+            "activerTelemetrie" => {
+                let resultat = activer_telemetrie(&self.installs);
+                crate::log!("Activation de la télémétrie : {resultat}");
+                self.send(json!({"event": "sendToPropertyInspector", "context": ctx_id,
+                    "payload": {"event": "activation", "message": resultat}}));
+            }
             "essai" => {
                 // Bouton « Tester » de la page : joue la fonction une fois.
                 if let Some((_, input, plan)) = payload["fonction"].as_str().and_then(|id| self.resolve(id)) {
@@ -546,8 +623,93 @@ impl Plugin {
         }
     }
 
+    fn update_tele_voulu(&self) {
+        let voulu = self.contexts.values().any(|c| c.kind == Kind::Telemetrie);
+        self.tele.voulu.store(voulu, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Redessine les touches de télémétrie dont l'affichage a changé.
+    fn refresh_telemetrie(&mut self, force: bool) {
+        let phase = (self.debut.elapsed().as_millis() / 450) % 2 == 1;
+        let snap = self.tele_snap.clone().filter(|s| s.connected);
+        let ids: Vec<String> = self.contexts.iter().filter(|(_, c)| c.kind == Kind::Telemetrie).map(|(k, _)| k.clone()).collect();
+        for id in ids {
+            let ctx = &self.contexts[&id];
+            let reg = affichage::Reglages::depuis(&ctx.settings);
+            let mut r = affichage::rendu(&reg, snap.as_deref());
+            if snap.is_none() && !reg.chemin.is_empty() {
+                r.valeur = match self.tele_etat.0 {
+                    telemetrie::Etat::Erreur(_) => "Erreur".into(),
+                    _ => "Hors jeu".into(),
+                };
+            }
+            let msg = if ctx.encoder {
+                json!({"event": "setFeedback", "context": id, "payload": affichage::feedback(&r, phase)})
+            } else {
+                json!({"event": "setImage", "context": id, "payload": {"image": affichage::data_url(&affichage::svg(&r, phase)), "target": 0}})
+            }
+            .to_string();
+            if force || self.tele_dernier.get(&id) != Some(&msg) {
+                self.tele_dernier.insert(id, msg.clone());
+                self.out.push(msg);
+            }
+        }
+    }
+
+    fn send_pi_telemetrie(&mut self, ctx_id: &str) {
+        let (etat, detail) = match &self.tele_etat.0 {
+            telemetrie::Etat::Connecte => ("connecte", String::new()),
+            telemetrie::Etat::Absent => ("absent", String::new()),
+            telemetrie::Etat::Erreur(e) => ("erreur", e.clone()),
+        };
+        let payload = json!({
+            "event": "telemetrie",
+            "etat": etat,
+            "detail": detail,
+            "port": self.cfg.telemetrie_port,
+            "champs": affichage::liste_pour_pi(self.tele_snap.as_deref().filter(|s| s.connected)),
+        });
+        self.send(json!({"event": "sendToPropertyInspector", "context": ctx_id, "payload": payload}));
+    }
+
     pub fn shutdown(&self) {
         self.engine.release_all();
+    }
+}
+
+/// Active la télémétrie du jeu : variable d'environnement utilisateur
+/// (4.10.3) et ligne de user.cfg (5.0). Le jeu doit être relancé.
+fn activer_telemetrie(installs: &[Install]) -> String {
+    let mut faits = Vec::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let ok = std::process::Command::new("setx")
+            .args(["GRPC_CLIENT_SERVER_ENABLED", "true"])
+            .creation_flags(0x0800_0000) // pas de fenêtre de console
+            .status()
+            .is_ok_and(|s| s.success());
+        faits.push(if ok { "variable GRPC_CLIENT_SERVER_ENABLED définie" } else { "échec de setx" }.to_string());
+    }
+    for i in installs {
+        let cfg = i.user_cfg();
+        let texte = std::fs::read(&cfg).map(|b| crate::catalogue::decode_text(&b)).unwrap_or_default();
+        if texte.lines().any(|l| l.trim().to_ascii_lowercase().replace(' ', "").starts_with("server.game.telemetry.enabled=1")) {
+            continue;
+        }
+        let mut nouveau = texte.clone();
+        if !nouveau.is_empty() && !nouveau.ends_with('\n') {
+            nouveau.push_str("\r\n");
+        }
+        nouveau.push_str("server.game.telemetry.enabled = 1\r\n");
+        if std::fs::write(&cfg, nouveau).is_ok() {
+            faits.push(format!("user.cfg de {} complété", i.channel));
+        }
+    }
+    if faits.is_empty() {
+        "Déjà activée.".into()
+    } else {
+        format!("{}. Fermez complètement le jeu et le lanceur RSI (icône près de l'horloge comprise), puis relancez.", faits.join(", "))
     }
 }
 

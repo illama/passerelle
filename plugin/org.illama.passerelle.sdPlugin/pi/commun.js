@@ -157,6 +157,13 @@ function champFichier(conteneur, accept, valeur, auChangement) {
 
 function selecteur(conteneur, options) {
   const { cle, details, filtreBascules } = options;
+  // Source des choix : fonctions du jeu (par défaut) ou autre liste ({g, a:[{id,l,k}]}).
+  const source = () => (options.source ? options.source() : PI.catalogue);
+  const trouver = (id) => {
+    if (!options.source) return PI.index.get(id.toLowerCase());
+    for (const g of source()) for (const a of g.a) if (a.id === id) { a.g = g.g; return a; }
+    return null;
+  };
   conteneur.classList.add("choix");
   const actuel = el("div", "actuel");
   const liste = el("div", "liste");
@@ -194,7 +201,7 @@ function selecteur(conteneur, options) {
     resultats.textContent = "";
     const mots = sansAccents(recherche.value).split(/\s+/).filter(Boolean);
     let n = 0;
-    for (const g of PI.catalogue) {
+    for (const g of source()) {
       const items = g.a.filter((a) => {
         if (filtreBascules && !toutes && !a.t) return false;
         if (!mots.length) return true;
@@ -213,19 +220,20 @@ function selecteur(conteneur, options) {
       }
       if (n >= 250) { resultats.append(el("div", "plus", "Affinez la recherche pour voir plus de résultats…")); break; }
     }
-    if (!n) resultats.append(el("div", "plus", PI.catalogue.length ? "Aucune fonction trouvée" : "Raccourcis du jeu en cours de lecture…"));
+    if (!n) resultats.append(el("div", "plus", source().length ? "Rien trouvé" : (options.vide || "Raccourcis du jeu en cours de lecture…")));
   }
 
   function dessiner() {
     const id = PI.settings[cle];
-    const a = id ? PI.index.get(id.toLowerCase()) : null;
+    const a = id ? trouver(id) : null;
     actuel.textContent = "";
-    if (!id) actuel.append(el("span", "vide", "Choisir une fonction…"));
-    else if (!a) actuel.append(el("span", "vide", PI.catalogue.length ? "Fonction introuvable (" + id + ")" : "Chargement…"));
+    if (!id) actuel.append(el("span", "vide", options.invite || "Choisir une fonction…"));
+    else if (!a) actuel.append(el("span", "vide", source().length ? "Introuvable (" + id + ")" : "Chargement…"));
     else actuel.append(el("span", "", a.l), el("span", "k", a.k || "—"));
     if (!details) return;
     details.textContent = "";
     if (!a) return;
+    if (options.details) { options.details(details, a); return; }
     details.append(el("b", "", a.l), el("div", "d", a.g));
     if (a.d) details.append(el("div", "d", a.d));
     details.append(el("span", "t" + (a.x ? " x" : ""), a.x ? "Aucune touche clavier/souris" : a.k + " · " + nomMode(a.m)));
@@ -234,5 +242,5 @@ function selecteur(conteneur, options) {
   }
 
   PI.sur(() => dessiner());
-  return { dessiner };
+  return { dessiner, actuel: () => (PI.settings[cle] ? trouver(PI.settings[cle]) : null) };
 }

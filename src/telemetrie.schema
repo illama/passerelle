@@ -1,0 +1,59 @@
+# Schéma de secours de la télémétrie de Star Citizen (sc.game.telemetry.v1).
+# Utilisé seulement si la description intégrée à StarCitizen.exe est illisible.
+# Syntaxe : voir proto::parse_compact.
+
+enum DeployState { 0 DS_UNSPECIFIED; 1 DS_RETRACTED; 2 DS_DEPLOYING; 3 DS_DEPLOYED; 4 DS_RETRACTING; }
+enum VehicleType { 0 VT_UNSPECIFIED; 1 VT_SPACESHIP; 2 VT_GROUND; 3 VT_GRAVLEV; 4 VT_BOAT; }
+enum MasterMode { 0 MM_UNSPECIFIED; 1 MM_NAVIGATION; 2 MM_SCM; 3 MM_STEALTH; }
+enum Locomotion { 0 LS_UNSPECIFIED; 1 LS_ON_FOOT; 2 LS_EVA; 3 LS_SEATED; }
+enum CrewRole { 0 CR_UNSPECIFIED; 1 CR_PILOT; 2 CR_GUNNER; 3 CR_CREW; }
+enum DoorOpen { 0 DO_UNSPECIFIED; 1 DO_OPENED; 2 DO_CLOSED; }
+enum DoorLock { 0 DL_UNSPECIFIED; 1 DL_UNLOCKED; 2 DL_LOCKED; }
+enum Annunciator { 0 AN_UNSPECIFIED; 1 AN_NOMINAL; 2 AN_OFF; 3 AN_MINOR_FLASHING; 4 AN_MINOR_ON; 5 AN_MAJOR_FLASHING; 6 AN_MAJOR_ON; }
+enum CmType { 0 CM_UNSPECIFIED; 1 CM_DECOY; 2 CM_NOISE; }
+enum EventType { 0 EV_UNSPECIFIED; 1 EV_ACTOR_SPAWN; 2 EV_ACTOR_DEAD; 3 EV_ACTOR_ENTER_SEAT; 4 EV_ACTOR_LEAVE_SEAT; 5 EV_ACTOR_RESPAWN; 6 EV_ACTOR_DOWNED; }
+
+msg Availability { 1 enabled bool; 2 active bool; }
+msg Gauge { 1 current f32; 2 max f32; }
+msg DoorState { 1 open_state DoorOpen; 2 lock_state DoorLock; }
+msg FlightSettings {
+  1 ifcs_coupled Availability; 2 ifcs_esp Availability; 3 ifcs_gravity_compensation Availability;
+  4 ifcs_g_safe Availability; 5 ifcs_cruise_mode Availability; 6 ifcs_spacebreak_enables_boost bool;
+  7 ifcs_speed_limiter Availability; 8 ifcs_proximity_assist Availability; 9 ifcs_proximity_assist_landing Availability;
+  10 ifcs_stability Availability; 11 ifcs_core Availability; 12 advanced_hud_enabled_scm bool;
+  13 advanced_hud_enabled_nav bool; 14 advanced_hud_labels bool; 15 course_prediction bool;
+  16 ifcs_wind_compensation Availability; 17 ifcs_g_safe_disabled_by_boost bool;
+  18 ifcs_command_behaviour Availability; 19 flight_light_amplification bool;
+}
+msg FlightState { 1 is_landed bool; 2 gear DeployState?; 3 vtol DeployState?; 4 transformation DeployState?; }
+msg Boost { 1 engaged bool; 2 output f32; 3 reserves f32; 4 critical bool; }
+msg Instruments {
+  1 speed f32; 2 hydrogen_fuel f32; 3 quantum_fuel f32; 4 g_meter Gauge?; 5 boost Boost;
+  6 altitude f32; 7 radar_altitude f32; 8 vertical_speed_indicator f32; 9 atmospheric_density f32; 10 heading f32;
+}
+msg Flight { 1 state FlightState; 2 settings FlightSettings; 3 instruments Instruments; }
+msg Power { 1 powerplants bool; 2 engines bool; 3 weapons bool; 4 coolers bool; 5 life_support bool; 6 gravity_generators bool; 7 sensors bool; 8 shield_generators bool; 9 shield_emitters bool; }
+msg Annunciators { 1 pwr Annunciator; 2 wpn Annunciator; 3 thr Annunciator; 4 shld Annunciator; 5 cool Annunciator; 6 qdrv Annunciator; 7 radr Annunciator; 8 prox Annunciator; 9 hit Annunciator; 10 misl Annunciator; }
+msg Shields { 1 level f32; 2 faces f32[]; }
+msg MasterModeState { 1 mode MasterMode; 2 spooled bool; }
+msg VehicleState {
+  1 name str; 2 class_name str; 3 manufacturer str; 4 type VehicleType; 5 lights_enabled bool;
+  6 doors DoorState?; 7 annunciators Annunciators?; 8 flight Flight?; 9 power Power?; 10 shields Shields?;
+  11 health f32; 12 master_mode MasterModeState?;
+}
+msg VehicleFrame { 2 state VehicleState; }
+msg WeaponsSettings { 1 fallback_convergence_distance bool; 2 magnified_ui bool; 3 precision_lines bool; 4 staggered_fire bool; 5 use_lag_pips bool; 6 use_single_pips bool; 7 use_fading_pips bool; 8 gimbals_locked bool; }
+msg Weapon { 1 name str; 2 is_powered bool; 3 ready_to_fire bool; 4 contained_in_preset bool; }
+msg Countermeasure { 1 type CmType; 2 amount u32; }
+msg WeaponsFrame { 1 settings WeaponsSettings; 2 preset_index u32; 3 preset_name str; 4 weapons Weapon[]; 5 countermeasures Countermeasure[]; }
+msg GameEvent { 1 type EventType; }
+msg EventsFrame { 1 events GameEvent[]; }
+msg AxisFeedback { 1 resistance f32; 2 damping f32; }
+msg FeedbackAxes { 1 x AxisFeedback; 2 y AxisFeedback; 3 z AxisFeedback; }
+msg ForceFeedbackFrame { 2 angular FeedbackAxes; 3 linear FeedbackAxes; 4 gunfire f32; 5 stick_shaker f32; }
+msg Vitals { 1 health Gauge; 2 oxygen Gauge; 3 hunger Gauge; 4 thirst Gauge; 5 body_temperature Gauge; 7 heart_rate f32; 8 gravity f32; 9 pressure f32; 10 intoxication_level i32; }
+msg Environment { 1 external_temperature f32; 2 ambient_radiation_rate f32; 3 breathable_atmosphere bool; }
+msg ActorState { 1 locomotion Locomotion; 2 crew_role CrewRole; 3 seat_name str; 4 uec_balance i64; }
+msg ActorFrame { 1 vitals Vitals; 2 state ActorState; 3 environment Environment; }
+msg TurretFrame { 1 light_amplification bool; }
+msg TelemetryStreamResponse { 3 vehicle VehicleFrame; 4 weapons WeaponsFrame; 5 events EventsFrame; 6 actor ActorFrame; 7 force_feedback ForceFeedbackFrame; 8 turret TurretFrame; }
