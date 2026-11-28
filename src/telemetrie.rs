@@ -37,6 +37,24 @@ impl Snapshot {
     pub fn get(&self, path: &str) -> Option<&Val> {
         self.values.get(path)
     }
+
+    /// Comme `get`, mais tolère une organisation différente selon la version du
+    /// jeu : même racine et même fin de chemin (« vehicle.….shields.level »).
+    pub fn trouver(&self, path: &str) -> Option<(&str, &Val)> {
+        if let Some((k, v)) = self.values.get_key_value(path) {
+            return Some((k.as_str(), v));
+        }
+        let parts: Vec<&str> = path.split('.').collect();
+        if parts.len() < 3 {
+            return None;
+        }
+        let racine = parts[0];
+        let fin = parts[parts.len() - 2..].join(".");
+        let mut candidats: Vec<(&String, &Val)> =
+            self.values.iter().filter(|(k, _)| k.starts_with(racine) && (k.ends_with(&format!(".{fin}")) || **k == fin)).collect();
+        candidats.sort_by_key(|(k, _)| k.len());
+        candidats.first().map(|(k, v)| (k.as_str(), *v))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -126,7 +144,7 @@ pub fn load_schema(exe: Option<&Path>, cache_dir: &Path) -> (Schema, String) {
     if let Some(exe) = exe.filter(|p| p.is_file()) {
         let meta = std::fs::metadata(exe).ok();
         let key = meta.map(|m| format!("{}-{}", m.len(), crate::install::mtime(exe))).unwrap_or_default();
-        let cache = cache_dir.join(format!("telemetrie-{key}.desc"));
+        let cache = cache_dir.join(format!("telemetrie-v2-{key}.desc"));
         let descs: Vec<Vec<u8>> = match std::fs::read(&cache) {
             Ok(bytes) => split_cache(&bytes),
             Err(_) => {
@@ -398,7 +416,7 @@ pub fn start(ctrl: Arc<Controle>, cache_dir: PathBuf, tx: Sender<crate::plugin::
     std::thread::Builder::new()
         .name("passerelle-telemetrie".into())
         .spawn(move || {
-            let mut schema: Option<(Schema, Option<PathBuf>)> = None;
+            let mut schema: Option<(Schema, Option<PathBuf>, String)> = None;
             let mut dernier_etat = String::new();
             let send_etat = |etat: Etat, detail: String, last: &mut String| {
                 let cle = format!("{etat:?}{detail}");
@@ -413,12 +431,14 @@ pub fn start(ctrl: Arc<Controle>, cache_dir: PathBuf, tx: Sender<crate::plugin::
                     continue;
                 }
                 let exe = ctrl.exe.lock().map(|e| e.clone()).unwrap_or_default();
-                if schema.as_ref().is_none_or(|(_, e)| *e != exe) {
+                if schema.as_ref().is_none_or(|(_, e, _)| *e != exe) {
                     let (s, src) = load_schema(exe.as_deref(), &cache_dir);
-                    crate::log!("Télémétrie : schéma {src}");
-                    schema = Some((s, exe.clone()));
+                    crate::log!("Télémétrie : schéma {src} (exe : {})", exe.as_ref().map_or("inconnu".into(), |p| p.display().to_string()));
+                    schema = Some((s, exe.clone(), src));
                 }
-                let s = &schema.as_ref().unwrap().0;
+                let (s, _, src) = schema.as_ref().unwrap();
+                let mut bruts: Vec<Vec<u8>> = Vec::new();
+                let mut dernier_diag = Instant::now() - Duration::from_secs(10);
                 let port = ctrl.port.load(Ordering::Relaxed);
                 let mut fusion = Fusion::default();
                 let mut last_emit = Instant::now() - EMIT_EVERY;
@@ -433,6 +453,15 @@ pub fn start(ctrl: Arc<Controle>, cache_dir: PathBuf, tx: Sender<crate::plugin::
                             send_etat(Etat::Connecte, String::new(), &mut dernier_etat);
                         }
                         fusion.push(s, msg, now);
+                        bruts.push(msg.to_vec());
+                        if bruts.len() > 4 {
+                            bruts.remove(0);
+                        }
+                        if now.duration_since(dernier_diag) >= Duration::from_secs(5) {
+                            dernier_diag = now;
+                            let snap = fusion.snapshot(now);
+                            let _ = std::fs::write(cache_dir.join("telemetrie-diagnostic.txt"), diagnostic(src, &exe, s, &snap, &bruts));
+                        }
                         if now.duration_since(last_emit) >= EMIT_EVERY {
                             last_emit = now;
                             let snap = Arc::new(fusion.snapshot(now));
@@ -456,6 +485,32 @@ pub fn start(ctrl: Arc<Controle>, cache_dir: PathBuf, tx: Sender<crate::plugin::
             }
         })
         .expect("fil de télémétrie");
+}
+
+/// Contenu du fichier de diagnostic (%APPDATA%\\Passerelle\\telemetrie-diagnostic.txt).
+pub fn diagnostic(src: &str, exe: &Option<PathBuf>, schema: &Schema, snap: &Snapshot, bruts: &[Vec<u8>]) -> String {
+    use std::fmt::Write as _;
+    let mut o = String::new();
+    let _ = writeln!(o, "Passerelle {} — diagnostic de télémétrie", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(o, "Schéma : {src}");
+    let _ = writeln!(o, "Exécutable : {}", exe.as_ref().map_or("inconnu".into(), |p| p.display().to_string()));
+    let _ = writeln!(o, "\n== {} valeurs reçues ==", snap.values.len());
+    let mut cles: Vec<_> = snap.values.iter().collect();
+    cles.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, v) in cles {
+        let _ = writeln!(o, "{k} = {v:?}");
+    }
+    let _ = writeln!(o, "\n== Événements récents ==");
+    for (e, _) in &snap.events {
+        let _ = writeln!(o, "{e}");
+    }
+    let _ = writeln!(o, "\n== Dernières trames brutes (hexadécimal) ==");
+    for b in bruts {
+        let hex: String = b.iter().take(4096).map(|x| format!("{x:02x}")).collect();
+        let _ = writeln!(o, "{} octets : {hex}", b.len());
+    }
+    let _ = writeln!(o, "\n== Schéma utilisé ==\n{}", crate::proto::describe(schema));
+    o
 }
 
 #[cfg(test)]

@@ -269,7 +269,7 @@ pub fn rendu(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
             None => absent(titre),
         };
     }
-    let Some(v) = snap.get(r.chemin) else {
+    let Some((chemin_reel, v)) = snap.trouver(r.chemin) else {
         // Le jeu n'envoie le vaisseau, les armes et la tourelle qu'une fois assis au poste.
         let raison = if r.chemin.starts_with("vehicle.") {
             "Hors vaisseau"
@@ -296,7 +296,7 @@ pub fn rendu(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
     let mut mesure: Option<f64> = None;
     match (fmt, v) {
         (Fmt::Jauge, Val::Num(n)) => {
-            let base = r.chemin.trim_end_matches(".current");
+            let base = chemin_reel.trim_end_matches(".current");
             let p = snap.get(&format!("{base}.percent")).and_then(Val::num);
             out.valeur = nombre(*n, 0);
             out.pourcent = p;
@@ -519,6 +519,9 @@ mod tests {
         let m = rendu(&reg("vehicle.state.annunciators.misl"), Some(&s));
         assert!(m.clignote && m.niveau == Niveau::Alerte);
         assert_eq!(rendu(&reg("actor.vitals.gravity"), Some(&s)).valeur, "1,00\u{202F}g");
+        // Organisation différente (autre version du jeu) : retrouvé par la fin du chemin.
+        let autre = snap(&[("vehicle.shields.level", Val::Num(0.3))]);
+        assert_eq!(rendu(&reg("vehicle.state.shields.level"), Some(&autre)).valeur, "30\u{202F}%");
         assert_eq!(rendu(&reg("vehicle.state.name"), Some(&s)).valeur, "Hors vaisseau");
         assert_eq!(rendu(&reg("weapons.preset_name"), Some(&s)).valeur, "Hors pilotage");
         assert_eq!(rendu(&reg("actor.vitals.oxygen.current"), Some(&s)).valeur, "—");
