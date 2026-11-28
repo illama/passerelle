@@ -200,15 +200,15 @@ fn token_display(token: &str) -> String {
 
 /// Libellé lisible d'une liaison, selon la disposition du clavier actif.
 pub fn display(binding: &str) -> String {
-    binding
-        .trim()
-        .to_ascii_lowercase()
-        .split('+')
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(token_display)
-        .collect::<Vec<_>>()
-        .join(" + ")
+    ordered_tokens(binding).iter().map(|t| token_display(t)).collect::<Vec<_>>().join(" + ")
+}
+
+/// Éléments d'une liaison, modificateurs en tête (« u+lshift » → « lshift », « u »).
+pub fn ordered_tokens(binding: &str) -> Vec<String> {
+    let mut t: Vec<String> =
+        binding.trim().to_ascii_lowercase().split('+').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+    t.sort_by_key(|x| lookup(MODIFIERS, x).is_none());
+    t
 }
 
 #[cfg(test)]
@@ -238,5 +238,6 @@ mod tests {
     fn affichage() {
         assert_eq!(display("lalt+np_7"), "Alt + Pavé 7");
         assert_eq!(display("mwheel_up"), "Molette ↑");
+        assert_eq!(display("u+lshift"), "Maj G + U");
     }
 }

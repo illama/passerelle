@@ -516,3 +516,143 @@ mod tests {
         assert_eq!(again, actions);
     }
 }
+
+/// Liste texte de toutes les fonctions (générée à la demande, pas livrée).
+/// `PASSERELLE_PROFIL=… PASSERELLE_INI_FR=… PASSERELLE_INI_EN=… PASSERELLE_LISTE=sortie.txt cargo test export_liste`
+#[cfg(test)]
+mod export {
+    use super::*;
+    use std::fmt::Write as _;
+
+    /// Touche telle qu'imprimée sur un clavier AZERTY français.
+    fn azerty(token: &str) -> String {
+        let t = match token {
+            "a" => "Q",
+            "q" => "A",
+            "w" => "Z",
+            "z" => "W",
+            "m" => ",",
+            "semicolon" => "M",
+            "comma" => ";",
+            "period" => ":",
+            "slash" => "!",
+            "lbracket" => "^",
+            "rbracket" => "$",
+            "apostrophe" => "ù",
+            "grave" => "²",
+            "minus" => ")",
+            "equals" => "=",
+            "backslash" => "*",
+            "oem_102" => "<",
+            _ => "",
+        };
+        if !t.is_empty() {
+            return t.to_string();
+        }
+        crate::keys::display(token)
+    }
+
+    fn touche(b: &str) -> String {
+        crate::keys::ordered_tokens(b).iter().map(|t| azerty(t)).collect::<Vec<_>>().join(" + ")
+    }
+
+    fn mode_fr(m: &str) -> &str {
+        match m {
+            "press" | "press_quicker" => "appui",
+            "tap" => "appui bref",
+            "tap_quicker" => "appui très bref",
+            "double_tap" | "double_tap_nonblocking" => "double appui",
+            "delayed_press" => "appui long 0,25 s",
+            "delayed_press_quicker" => "appui long 0,15 s",
+            "delayed_press_medium" => "appui long 0,5 s",
+            "delayed_press_long" => "appui long 1,5 s",
+            "hold" | "hold_no_retrigger" | "all" => "maintenu",
+            "delayed_hold" => "maintenu après 0,25 s",
+            "delayed_hold_long" => "maintenu après 1,5 s",
+            "delayed_hold_no_retrigger" => "maintenu après 0,15 s",
+            "hold_toggle" => "bascule appui/relâchement",
+            "smart_toggle" => "bascule intelligente",
+            other => other,
+        }
+    }
+
+    fn largeur(s: &str) -> usize {
+        s.chars().count()
+    }
+
+    #[test]
+    fn export_liste() {
+        let (Ok(profil), Ok(sortie)) = (std::env::var("PASSERELLE_PROFIL"), std::env::var("PASSERELLE_LISTE")) else { return };
+        let root = crate::xml::parse_any(&std::fs::read(profil).unwrap()).unwrap();
+        let (_, mut actions) = parse_profile(&root);
+        let wanted = wanted_keys(&actions);
+        let lire = |var: &str| {
+            std::env::var(var).ok().and_then(|p| std::fs::read(p).ok()).map(|b| parse_global_ini(&decode_text(&b), &wanted)).unwrap_or_default()
+        };
+        let (fr, en) = (lire("PASSERELLE_INI_FR"), lire("PASSERELLE_INI_EN"));
+        localize(&mut actions, &fr, &en);
+        for a in &mut actions {
+            for s in [&mut a.label, &mut a.description, &mut a.group, &mut a.category] {
+                *s = s.replace("\\n", " ").replace("  ", " ");
+            }
+        }
+
+        let jouables = actions.iter().filter(|a| a.playable_binding().is_some()).count();
+        let bascules = actions.iter().filter(|a| a.toggle).count();
+        let mut o = String::new();
+        let _ = writeln!(o, "PASSERELLE — FONCTIONS DE STAR CITIZEN DISPONIBLES SUR LE STREAM DECK");
+        let _ = writeln!(o, "========================================================================");
+        let _ = writeln!(o);
+        let _ = writeln!(o, "{} fonctions ({} avec une touche clavier ou souris par défaut, {} bascules).", actions.len(), jouables, bascules);
+        let _ = writeln!(o, "Libellés : traduction française de la communauté (Circuspes), sinon anglais.");
+        let _ = writeln!(o, "Touches : raccourcis PAR DÉFAUT du jeu, écrits comme sur un clavier AZERTY.");
+        let _ = writeln!(o, "Si vous avez changé vos touches en jeu, Passerelle utilise les vôtres.");
+        let _ = writeln!(o, "« aucune touche » : assignez-en une dans le jeu pour l'utiliser depuis le Stream Deck.");
+        let _ = writeln!(o, "Entre crochets : le rythme que Passerelle reproduit. [B] = utilisable avec l'action Bascule.");
+        let _ = writeln!(o);
+
+        let mut groupes: Vec<(String, Vec<&Action>)> = Vec::new();
+        for a in &actions {
+            let titre = if a.category == a.group { a.group.clone() } else { format!("{} › {}", a.category, a.group) };
+            match groupes.iter_mut().find(|(t, _)| *t == titre) {
+                Some((_, v)) => v.push(a),
+                None => groupes.push((titre, vec![a])),
+            }
+        }
+        let col = actions.iter().map(|a| largeur(&a.label)).max().unwrap_or(40).min(58) + 2;
+        for (titre, liste) in &groupes {
+            let _ = writeln!(o, "\n■ {}  ({} fonctions)", titre.to_uppercase(), liste.len());
+            let _ = writeln!(o, "{}", "─".repeat(78));
+            for a in liste {
+                let k = match a.playable_binding() {
+                    Some(b) => touche(b),
+                    None => "aucune touche".into(),
+                };
+                let pad = col.saturating_sub(largeur(&a.label)).max(2);
+                let _ = writeln!(
+                    o,
+                    "  {}{}{:<24} [{}]{}",
+                    a.label,
+                    " ".repeat(pad),
+                    k,
+                    mode_fr(&a.mode),
+                    if a.toggle { " [B]" } else { "" }
+                );
+            }
+        }
+
+        let _ = writeln!(o, "\n\n========================================================================");
+        let _ = writeln!(o, "TÉLÉMÉTRIE — VALEURS AFFICHABLES (action « Télémétrie », jeu 4.10.3+)");
+        let _ = writeln!(o, "========================================================================");
+        let mut groupe = "";
+        for c in crate::affichage::CHAMPS {
+            if c.groupe != groupe {
+                groupe = c.groupe;
+                let _ = writeln!(o, "\n■ {}", groupe.to_uppercase());
+            }
+            let _ = writeln!(o, "  {}", c.libelle);
+        }
+        let _ = writeln!(o, "\nToute autre valeur envoyée par le jeu apparaît aussi dans la liste de l'action.");
+        std::fs::write(sortie, o.replace('\n', "\r\n").into_bytes()).unwrap();
+    }
+}

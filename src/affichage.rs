@@ -269,7 +269,19 @@ pub fn rendu(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
             None => absent(titre),
         };
     }
-    let Some(v) = snap.get(r.chemin) else { return absent(titre) };
+    let Some(v) = snap.get(r.chemin) else {
+        // Le jeu n'envoie le vaisseau, les armes et la tourelle qu'une fois assis au poste.
+        let raison = if r.chemin.starts_with("vehicle.") {
+            "Hors vaisseau"
+        } else if r.chemin.starts_with("weapons.") {
+            "Hors pilotage"
+        } else if r.chemin.starts_with("turret.") {
+            "Hors tourelle"
+        } else {
+            "—"
+        };
+        return Rendu { valeur: raison.into(), ..absent(titre) };
+    };
     let fmt = c.map_or(
         match v {
             Val::Bool(_) => Fmt::Oui("Oui", "Non"),
@@ -431,7 +443,11 @@ pub fn feedback(r: &Rendu, phase: bool) -> Value {
     let col = if eteint { "#2a3444" } else { r.niveau.couleur() };
     json!({
         "titre": r.titre,
-        "valeur": {"value": r.valeur, "color": if r.niveau == Niveau::Normal { "#ffffff" } else { col }},
+        "valeur": {
+            "value": r.valeur,
+            "color": if r.niveau == Niveau::Normal { "#ffffff" } else { col },
+            "font": {"size": match r.valeur.chars().count() { 0..=7 => 30, 8..=10 => 24, _ => 19 }, "weight": 700},
+        },
         "barre": {"value": r.pourcent.unwrap_or(0.0).round(), "bar_fill_c": col, "opacity": if r.pourcent.is_some() { 1.0 } else { 0.0 }},
     })
 }
@@ -503,7 +519,9 @@ mod tests {
         let m = rendu(&reg("vehicle.state.annunciators.misl"), Some(&s));
         assert!(m.clignote && m.niveau == Niveau::Alerte);
         assert_eq!(rendu(&reg("actor.vitals.gravity"), Some(&s)).valeur, "1,00\u{202F}g");
-        assert_eq!(rendu(&reg("vehicle.state.name"), Some(&s)).valeur, "—", "hors vaisseau");
+        assert_eq!(rendu(&reg("vehicle.state.name"), Some(&s)).valeur, "Hors vaisseau");
+        assert_eq!(rendu(&reg("weapons.preset_name"), Some(&s)).valeur, "Hors pilotage");
+        assert_eq!(rendu(&reg("actor.vitals.oxygen.current"), Some(&s)).valeur, "—");
         assert_eq!(rendu(&reg("vehicle.state.name"), None).niveau, Niveau::Absent);
     }
 
