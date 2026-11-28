@@ -122,6 +122,7 @@ fn lancer(appdata: &std::path::Path) -> (std::process::Child, Deck) {
     let child = Command::new(env!("CARGO_BIN_EXE_passerelle"))
         .args(["-port", &port.to_string(), "-pluginUUID", "TEST", "-registerEvent", "registerPlugin", "-info", "{}"])
         .env("APPDATA", appdata)
+        .env("PASSERELLE_HORS_LIGNE", "1")
         .env("LOCALAPPDATA", appdata)
         .stdout(Stdio::null())
         .spawn()
@@ -181,6 +182,7 @@ fn dialogue_avec_le_stream_deck() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_passerelle"))
         .args(["-port", &port.to_string(), "-pluginUUID", "TEST", "-registerEvent", "registerPlugin", "-info", "{}"])
         .env("APPDATA", &appdata)
+        .env("PASSERELLE_HORS_LIGNE", "1")
         .stdout(Stdio::null())
         .spawn()
         .unwrap();

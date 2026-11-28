@@ -67,8 +67,10 @@ relancez. En 5.0, c'est la ligne `server.game.telemetry.enabled = 1` dans `user.
 - Lit `Data.p4k` directement, **ancien format ZIP64 et nouveau format p4k v2**, sans rien extraire.
 - Prend en compte vos changements de touches en jeu (`actionmaps.xml`) **automatiquement**, en
   quelques secondes.
-- Libellés dans la langue du jeu ; les traductions communautaires
-  (`data\Localization\<langue>\global.ini`) sont reconnues, le français compris.
+- Fonctions **en français**, même avec le jeu en anglais : Passerelle télécharge la traduction
+  communautaire française (Circuspes) dans son propre dossier et la rafraîchit chaque semaine,
+  sans toucher au jeu. Une traduction installée dans le jeu est prioritaire ; d'autres langues
+  se choisissent dans le panneau.
 - Touches affichées selon **votre disposition de clavier** (AZERTY : la touche « a » du jeu
   s'affiche « Q »), et envoyées par position physique, donc toujours justes.
 - Un seul exécutable de 1,2 Mo, **aucun runtime à installer**. Les raccourcis du jeu sont mis en

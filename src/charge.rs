@@ -20,30 +20,105 @@ fn ini_path(lang: &str) -> String {
     format!("Data/Localization/{lang}/global.ini")
 }
 
-/// Fichier de traduction posé par le joueur (traductions communautaires).
-fn local_ini(install: &Install, lang: &str) -> PathBuf {
-    install.dir.join("data").join("Localization").join(lang).join("global.ini")
+pub const FRANCAIS: &str = "french_(france)";
+
+/// Traduction française communautaire (régénérée à chaque patch).
+const URL_FRANCAIS: &str =
+    "https://raw.githubusercontent.com/Dymerz/StarCitizen-Localization/main/data/Localization/french_(france)/global.ini";
+const RAFRAICHIR_APRES: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// Fichier de traduction hors de l'archive : posé par le joueur dans le dossier
+/// du jeu (prioritaire), ou téléchargé par Passerelle dans son propre dossier.
+fn local_ini(install: &Install, lang: &str, cache_dir: &Path) -> Option<PathBuf> {
+    let jeu = install.dir.join("data").join("Localization").join(lang).join("global.ini");
+    let nous = passerelle_ini(cache_dir, lang);
+    [jeu, nous].into_iter().find(|p| p.is_file())
 }
 
+fn passerelle_ini(cache_dir: &Path, lang: &str) -> PathBuf {
+    cache_dir.join("Localization").join(lang).join("global.ini")
+}
+
+fn game_language(install: &Install) -> Option<String> {
+    std::fs::read(install.user_cfg()).ok().and_then(|b| catalogue::language_from_user_cfg(&catalogue::decode_text(&b)))
+}
+
+/// Langue des libellés :
+/// - « auto » : celle du jeu si elle n'est pas l'anglais, sinon le français ;
+/// - « jeu » : toujours celle du jeu ;
+/// - sinon la langue demandée.
 pub fn language(install: &Install, wanted: &str) -> String {
-    if wanted != "auto" {
-        return wanted.to_ascii_lowercase();
+    match wanted {
+        "auto" => game_language(install).filter(|l| l != "english").unwrap_or_else(|| FRANCAIS.into()),
+        "jeu" => game_language(install).unwrap_or_else(|| "english".into()),
+        other => other.to_ascii_lowercase(),
     }
-    std::fs::read(install.user_cfg())
-        .ok()
-        .and_then(|b| catalogue::language_from_user_cfg(&catalogue::decode_text(&b)))
-        .unwrap_or_else(|| "english".into())
+}
+
+/// Télécharge (ou rafraîchit chaque semaine) la traduction française si le
+/// joueur n'en a pas installé dans le jeu. Une tentative ratée n'est retentée
+/// que le lendemain ; l'ancien fichier reste utilisé en attendant.
+pub fn ensure_translation(install: &Install, lang: &str, cache_dir: &Path) {
+    if lang != FRANCAIS || std::env::var_os("PASSERELLE_HORS_LIGNE").is_some() {
+        return;
+    }
+    let jeu = install.dir.join("data").join("Localization").join(lang).join("global.ini");
+    if jeu.is_file() {
+        return;
+    }
+    let dest = passerelle_ini(cache_dir, lang);
+    let age = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if age(&dest).is_some_and(|a| a < RAFRAICHIR_APRES) {
+        return;
+    }
+    let essai = dest.with_extension("essai");
+    if age(&essai).is_some_and(|a| a < std::time::Duration::from_secs(24 * 3600)) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dest.parent().unwrap_or(cache_dir));
+    let _ = std::fs::write(&essai, b"");
+    match telecharger(URL_FRANCAIS, &dest) {
+        Ok(n) => {
+            crate::log!("Traduction française téléchargée ({} Ko)", n / 1024);
+            let _ = std::fs::remove_file(&essai);
+        }
+        Err(e) => crate::log!("Traduction française non téléchargée : {e}"),
+    }
+}
+
+/// Téléchargement avec curl (fourni avec Windows 10 et 11).
+fn telecharger(url: &str, dest: &Path) -> io::Result<u64> {
+    let tmp = dest.with_extension("part");
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-fsSL", "--max-time", "120", "-o"]).arg(&tmp).arg(url);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let status = cmd.status()?;
+    let len = std::fs::metadata(&tmp).map_or(0, |m| m.len());
+    // Garde-fou : un vrai global.ini fait plusieurs Mo et contient des clés « ui_ ».
+    let plausible = status.success()
+        && len > 1 << 20
+        && std::fs::read(&tmp).is_ok_and(|b| b.windows(4).any(|w| w == b"\nui_"));
+    if !plausible {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io::Error::other(format!("réponse invalide (curl : {status}, {len} octets)")));
+    }
+    std::fs::rename(&tmp, dest)?;
+    Ok(len)
 }
 
 /// Empreinte des sources : taille et date de Data.p4k, dates du profil
 /// joueur et de la traduction locale.
-pub fn signature(install: &Install, lang: &str) -> String {
+pub fn signature(install: &Install, lang: &str, cache_dir: &Path) -> String {
     let size = std::fs::metadata(&install.p4k).map_or(0, |m| m.len());
     let maps = install.actionmaps().map_or(0, |p| mtime(&p));
     format!(
         "{SCHEMA}|{size}|{}|{maps}|{lang}|{}",
         mtime(&install.p4k),
-        mtime(&local_ini(install, lang))
+        local_ini(install, lang, cache_dir).map_or(0, |p| mtime(&p))
     )
 }
 
@@ -60,7 +135,8 @@ pub struct Loaded {
 pub fn load(install: &Install, wanted_lang: &str, cache_dir: &Path) -> io::Result<Loaded> {
     let start = Instant::now();
     let lang = language(install, wanted_lang);
-    let sig = signature(install, &lang);
+    ensure_translation(install, &lang, cache_dir);
+    let sig = signature(install, &lang, cache_dir);
     let cache = cache_path(cache_dir, install);
 
     if let Ok(text) = std::fs::read_to_string(&cache)
@@ -72,7 +148,7 @@ pub fn load(install: &Install, wanted_lang: &str, cache_dir: &Path) -> io::Resul
         return Ok(Loaded { catalogue: c, from_cache: true, millis: start.elapsed().as_millis() });
     }
 
-    let mut c = build(install, &lang)?;
+    let mut c = build(install, &lang, cache_dir)?;
     c.signature = sig;
     if let Ok(text) = serde_json::to_string(&c) {
         let tmp = cache.with_extension("tmp");
@@ -83,7 +159,7 @@ pub fn load(install: &Install, wanted_lang: &str, cache_dir: &Path) -> io::Resul
     Ok(Loaded { catalogue: c, from_cache: false, millis: start.elapsed().as_millis() })
 }
 
-fn build(install: &Install, lang: &str) -> io::Result<Catalogue> {
+fn build(install: &Install, lang: &str, cache_dir: &Path) -> io::Result<Catalogue> {
     let mut archive = P4k::open(&install.p4k)?;
     let lang_ini = ini_path(lang);
     let en_ini = ini_path("english");
@@ -119,8 +195,8 @@ fn build(install: &Install, lang: &str) -> io::Result<Catalogue> {
     let primary: HashMap<String, String> = if lang == "english" {
         HashMap::new()
     } else {
-        std::fs::read(local_ini(install, lang))
-            .ok()
+        local_ini(install, lang, cache_dir)
+            .and_then(|p| std::fs::read(p).ok())
             .map(|b| catalogue::decode_text(&b))
             .or_else(|| read_ini(1))
             .map(|t| catalogue::parse_global_ini(&t, &wanted))
@@ -144,6 +220,26 @@ fn build(install: &Install, lang: &str) -> io::Result<Catalogue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PASSERELLE_RESEAU=1 cargo test telechargement_reel` : vrai téléchargement.
+    #[test]
+    fn telechargement_reel() {
+        if std::env::var_os("PASSERELLE_RESEAU").is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("passerelle-dl-{}", std::process::id()));
+        let live = dir.join("LIVE");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("Data.p4k"), b"x").unwrap();
+        let inst = Install::from_channel_dir("LIVE", live).unwrap();
+        assert_eq!(language(&inst, "auto"), FRANCAIS, "jeu en anglais (pas de user.cfg) : français");
+        assert_eq!(language(&inst, "jeu"), "english");
+        ensure_translation(&inst, FRANCAIS, &dir);
+        let ini = local_ini(&inst, FRANCAIS, &dir).expect("traduction téléchargée");
+        let texte = catalogue::decode_text(&std::fs::read(ini).unwrap());
+        assert!(texte.contains("ui_CIToggleLandingSystem="), "clé attendue absente");
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     /// Installation complète simulée : Data.p4k (zstd + AES), profil joueur,
     /// user.cfg en français, traduction communautaire posée par le joueur.

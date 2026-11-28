@@ -11,7 +11,7 @@
 <h2>Jeu</h2>
 <div class="ligne"><label>Canal</label><select id="canal"></select></div>
 <div class="ligne"><label>Langue</label><select id="langue"></select></div>
-<p class="aide">« Langue du jeu » suit le réglage g_language de votre user.cfg. Les traductions placées dans data\Localization\&lt;langue&gt;\global.ini du dossier du canal sont reconnues.</p>
+<p class="aide">Par défaut, les fonctions sont en français, même si le jeu est en anglais : Passerelle télécharge la traduction communautaire et la met à jour chaque semaine, sans toucher au jeu. Une traduction installée dans le jeu (data\Localization\&lt;langue&gt;\global.ini) est prioritaire.</p>
 <h2>Envoi des touches</h2>
 <div class="ligne"><label>Appui bref</label><input type="number" id="duree" min="20" max="500" step="10"></div>
 <p class="aide">Durée (ms) d'un appui bref. Augmentez-la si le jeu rate des appuis quand les images par seconde sont basses.</p>
@@ -75,8 +75,9 @@ PI.sur((p) => {
   config = p.config;
   const trouves = (p.installations || []).map((i) => i.channel);
   options($("#canal"), [["auto", "Automatique (LIVE en priorité)"], ...CANAUX.map((c) => [c, c + (trouves.includes(c) ? "" : " (absent)")])], config.canal);
-  const langues = new Set(["auto", "english", ...(p.langues || []), config.langue]);
-  options($("#langue"), [...langues].map((l) => [l, l === "auto" ? "Langue du jeu" : (LANGUES[l] || l)]), config.langue);
+  const langues = new Set(["auto", "jeu", "french_(france)", "english", ...(p.langues || []), config.langue]);
+  const NOMS = { auto: "Français (ou la langue du jeu si elle est traduite)", jeu: "Toujours la langue du jeu" };
+  options($("#langue"), [...langues].map((l) => [l, NOMS[l] || LANGUES[l] || l]), config.langue);
   $("#duree").value = config.duree_appui_ms;
   for (const c of CANAUX) champs[c].set((config.chemins.find(([x]) => x === c) || [])[1]);
   const ul = $("#installs");

@@ -262,7 +262,7 @@ impl Plugin {
                     return;
                 }
                 let changed = match (&self.current, &self.catalogue) {
-                    (Some(i), Some(c)) => charge::signature(i, &charge::language(i, &self.cfg.langue)) != c.signature,
+                    (Some(i), Some(c)) => charge::signature(i, &charge::language(i, &self.cfg.langue), &config::data_dir()) != c.signature,
                     _ => false,
                 };
                 if changed {
