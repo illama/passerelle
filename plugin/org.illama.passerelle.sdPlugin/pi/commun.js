@@ -93,6 +93,23 @@ function afficherStatut(zone) {
   if (!zone || !s) return;
   zone.className = "statut " + (s.etat || "");
   zone.textContent = s.etat === "pret" ? "✔ " + s.message : s.etat === "erreur" ? "⚠ " + s.message : "… " + s.message;
+  // Jeu introuvable : on propose de choisir Data.p4k ici même.
+  if (s.etat === "erreur") {
+    const ligne = el("div", "fichier");
+    ligne.style.marginTop = "6px";
+    const fichier = el("input");
+    fichier.type = "file";
+    fichier.accept = ".p4k";
+    const bouton = el("button", "", "Choisir Data.p4k…");
+    bouton.onclick = () => fichier.click();
+    fichier.onchange = () => {
+      const chemin = cheminFichier(fichier);
+      if (chemin) PI.plugin({ event: "chemin", chemin });
+    };
+    const aide = el("div", "aide", "Exemple : C:\\Program Files (x86)\\Roberts Space Industries\\StarCitizen\\LIVE\\Data.p4k");
+    ligne.append(bouton, fichier);
+    zone.append(ligne, aide);
+  }
 }
 
 // Sélection d'un fichier : Stream Deck renvoie « C:\fakepath\… » encodé.

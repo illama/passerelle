@@ -111,8 +111,10 @@ pub fn paths_from_launcher_log(text: &str) -> Vec<PathBuf> {
 
 fn default_roots() -> Vec<PathBuf> {
     let mut v = Vec::new();
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        v.push(Path::new(&pf).join("Roberts Space Industries").join("StarCitizen"));
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+        if let Some(pf) = std::env::var_os(var) {
+            v.push(Path::new(&pf).join("Roberts Space Industries").join("StarCitizen"));
+        }
     }
     for d in b'C'..=b'Z' {
         let drive = format!("{}:\\", d as char);
@@ -122,6 +124,7 @@ fn default_roots() -> Vec<PathBuf> {
         for sub in [
             "Roberts Space Industries\\StarCitizen",
             "Program Files\\Roberts Space Industries\\StarCitizen",
+            "Program Files (x86)\\Roberts Space Industries\\StarCitizen",
             "StarCitizen",
             "Games\\StarCitizen",
             "Games\\Roberts Space Industries\\StarCitizen",
@@ -132,43 +135,148 @@ fn default_roots() -> Vec<PathBuf> {
     v
 }
 
-fn launcher_logs() -> Vec<PathBuf> {
-    let Some(appdata) = std::env::var_os("APPDATA") else { return Vec::new() };
-    let dir = Path::new(&appdata).join("rsilauncher");
-    let mut logs: Vec<PathBuf> = std::fs::read_dir(dir.join("logs"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log")))
-        .collect();
-    logs.push(dir.join("log.log"));
-    logs.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
-    logs.truncate(5);
-    logs
+/// Chemins Windows (« X:\… ») présents dans un texte quelconque : journaux,
+/// réglages JSON (barres obliques doublées), stockage local du lanceur.
+pub fn paths_in_text(text: &str) -> Vec<PathBuf> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 3 < b.len() {
+        let is_start = b[i].is_ascii_alphabetic()
+            && b[i + 1] == b':'
+            && (b[i + 2] == b'\\' || b[i + 2] == b'/')
+            && (i == 0 || !b[i - 1].is_ascii_alphanumeric());
+        if !is_start {
+            i += 1;
+            continue;
+        }
+        let end = b[i..]
+            .iter()
+            .position(|&c| c < 0x20 || matches!(c, b'"' | b'\'' | b'<' | b'>' | b'|' | b'*' | b'?' | b',' | b';' | b')' | b']' | b'}'))
+            .map_or(b.len(), |n| i + n);
+        let raw = String::from_utf8_lossy(&b[i..end]);
+        let mut p = raw.replace('/', "\\");
+        while p.contains("\\\\") {
+            p = p.replace("\\\\", "\\");
+        }
+        let p = p.trim_end_matches(['\\', ' ', '.']).to_string();
+        let low = p.to_ascii_lowercase();
+        if low.contains("starcitizen") || low.contains("star citizen") || low.contains("roberts space") || low.contains("\\live") || low.contains("\\ptu") {
+            out.push(PathBuf::from(p));
+        }
+        i = end.max(i + 1);
+    }
+    out
 }
 
-/// Toutes les installations trouvées, avec les chemins imposés par
-/// l'utilisateur (`overrides` : canal → Data.p4k ou dossier) en priorité.
-pub fn detect(overrides: &[(String, PathBuf)]) -> Vec<Install> {
-    let mut found: Vec<Install> = Vec::new();
-    for (channel, path) in overrides {
-        let dir = if path.is_file() { path.parent().map(Path::to_path_buf) } else { Some(path.clone()) };
-        if let Some(i) = dir.and_then(|d| Install::from_channel_dir(channel, d)) {
-            found.push(i);
+fn decode_utf16le(bytes: &[u8]) -> String {
+    let u: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    String::from_utf16_lossy(&u)
+}
+
+/// Tous les fichiers du lanceur RSI (journaux, réglages, stockage local) :
+/// le chemin de la bibliothèque de jeux y figure toujours quelque part.
+fn launcher_paths() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for var in ["APPDATA", "LOCALAPPDATA"] {
+        if let Some(base) = std::env::var_os(var) {
+            dirs.push(Path::new(&base).join("rsilauncher"));
         }
     }
-
-    let mut roots = BTreeSet::new();
-    for log in launcher_logs() {
-        if let Ok(bytes) = std::fs::read(&log) {
+    let mut files = Vec::new();
+    let mut stack: Vec<(PathBuf, u8)> = dirs.into_iter().map(|d| (d, 0)).collect();
+    while let Some((dir, depth)) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = e.path();
+            let Ok(meta) = e.metadata() else { continue };
+            if meta.is_dir() {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                // Caches du navigateur intégré : volumineux et inutiles.
+                if depth < 5 && !matches!(name.as_str(), "cache" | "code cache" | "gpucache" | "dawncache" | "grshadercache" | "shadercache" | "crashpad") {
+                    stack.push((path, depth + 1));
+                }
+            } else if meta.len() < 32 << 20 {
+                files.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for f in files {
+        if let Ok(bytes) = std::fs::read(&f) {
             let text = String::from_utf8_lossy(&bytes);
-            roots.extend(paths_from_launcher_log(&text).iter().filter_map(|p| root_of(p)));
+            out.extend(paths_in_text(&text));
+            out.extend(paths_from_launcher_log(&text));
+            out.extend(paths_in_text(&decode_utf16le(&bytes)));
+            if bytes.len() > 1 {
+                out.extend(paths_in_text(&decode_utf16le(&bytes[1..])));
+            }
         }
     }
-    roots.extend(default_roots());
+    out
+}
 
+/// Racines possibles à partir d'un chemin cité (dossier de canal, dossier
+/// de bibliothèque, exécutable…).
+fn roots_from(path: &Path) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(r) = root_of(path) {
+        v.push(r);
+    }
+    v.push(path.to_path_buf());
+    v.push(path.join("StarCitizen"));
+    // Tous les dossiers parents : couvre les chemins cités avec du texte en trop.
+    v.extend(path.ancestors().skip(1).take(6).map(Path::to_path_buf));
+    v
+}
+
+const SKIP: &[&str] = &[
+    "windows", "$recycle.bin", "system volume information", "programdata", "users", "recovery",
+    "perflogs", "$windows.~bt", "$windows.~ws", "msocache", "intel", "amd", "nvidia",
+];
+
+fn looks_relevant(name: &str) -> bool {
+    ["roberts", "rsi", "star", "citizen", "jeu", "game", "program"].iter().any(|k| name.contains(k))
+}
+
+/// Recherche sur les disques : dossiers de 1er et 2e niveau, et 3e niveau
+/// sous les dossiers dont le nom évoque des jeux. Seulement si rien d'autre n'a marché.
+fn scan_drives() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let list = |p: &Path| -> Vec<(PathBuf, String)> {
+        std::fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| (e.path(), e.file_name().to_string_lossy().to_ascii_lowercase()))
+            .filter(|(_, n)| !SKIP.contains(&n.as_str()))
+            .collect()
+    };
+    for d in b'C'..=b'Z' {
+        let drive = PathBuf::from(format!("{}:\\", d as char));
+        if !drive.exists() {
+            continue;
+        }
+        out.push(drive.clone());
+        for (l1, n1) in list(&drive) {
+            out.push(l1.clone());
+            for (l2, n2) in list(&l1) {
+                out.push(l2.clone());
+                if looks_relevant(&n1) || looks_relevant(&n2) {
+                    out.extend(list(&l2).into_iter().map(|(p, _)| p));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn add_installs(found: &mut Vec<Install>, roots: impl IntoIterator<Item = PathBuf>) {
+    let mut seen = BTreeSet::new();
     for root in roots {
+        if !seen.insert(root.clone()) {
+            continue;
+        }
         for ch in CHANNELS {
             if found.iter().any(|i| i.channel == *ch) {
                 continue;
@@ -177,6 +285,36 @@ pub fn detect(overrides: &[(String, PathBuf)]) -> Vec<Install> {
                 found.push(i);
             }
         }
+    }
+}
+
+/// Toutes les installations trouvées, avec les chemins imposés par
+/// l'utilisateur (`overrides` : canal → Data.p4k ou dossier) en priorité.
+pub fn detect(overrides: &[(String, PathBuf)]) -> Vec<Install> {
+    let mut found: Vec<Install> = Vec::new();
+    for (channel, path) in overrides {
+        let dir = if path.is_file() { path.parent().map(Path::to_path_buf) } else { Some(path.clone()) };
+        match dir.and_then(|d| Install::from_channel_dir(channel, d)) {
+            Some(i) => found.push(i),
+            None => crate::log!("Chemin manuel {channel} invalide (Data.p4k absent) : {}", path.display()),
+        }
+    }
+
+    let cited = launcher_paths();
+    let mut roots: Vec<PathBuf> = cited.iter().flat_map(|p| roots_from(p)).collect();
+    roots.extend(default_roots());
+    add_installs(&mut found, roots);
+    crate::log!("Détection : {} chemins cités par le lanceur, {} installation(s)", cited.len(), found.len());
+
+    if found.is_empty() {
+        let start = std::time::Instant::now();
+        let scanned = scan_drives();
+        let n = scanned.len();
+        add_installs(&mut found, scanned);
+        crate::log!("Recherche sur les disques : {n} dossiers en {} ms, {} installation(s)", start.elapsed().as_millis(), found.len());
+    }
+    for i in &found {
+        crate::log!("  {} {} : {}", i.channel, i.version, i.dir.display());
     }
     found.sort_by_key(|i| CHANNELS.iter().position(|c| *c == i.channel));
     found
@@ -195,6 +333,18 @@ mod tests {
         assert_eq!(p[0], PathBuf::from("D:\\Jeux\\StarCitizen\\LIVE"));
         assert!(p.contains(&PathBuf::from("E:\\SC")));
         assert!(p.contains(&PathBuf::from("F:\\RSI\\StarCitizen\\PTU")));
+    }
+
+    #[test]
+    fn chemins_dans_un_texte_quelconque() {
+        let json = r#"{"library":{"defaultInstallPath":"E:\\Jeux\\Roberts Space Industries","x":"C:/Users/a/AppData"},"g":"D:\\SC\\StarCitizen\\LIVE\\Bin64\\StarCitizen.exe"}"#;
+        let p = paths_in_text(json);
+        assert_eq!(p, [PathBuf::from("E:\\Jeux\\Roberts Space Industries"), PathBuf::from("D:\\SC\\StarCitizen\\LIVE\\Bin64\\StarCitizen.exe")]);
+        let r = roots_from(&p[0]);
+        assert!(r.contains(&p[0].join("StarCitizen")));
+        // Texte UTF-16 (stockage local du navigateur intégré).
+        let utf16: Vec<u8> = "xx \"F:\\RSI\\StarCitizen\" yy".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        assert_eq!(paths_in_text(&decode_utf16le(&utf16)), [PathBuf::from("F:\\RSI\\StarCitizen")]);
     }
 
     #[test]

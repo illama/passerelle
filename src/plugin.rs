@@ -153,7 +153,7 @@ impl Plugin {
                     installs.iter().find(|i| i.channel == cfg.canal)
                 };
                 let result = match chosen {
-                    None if installs.is_empty() => Err("Star Citizen introuvable : indiquez le Data.p4k dans le panneau".into()),
+                    None if installs.is_empty() => Err("Star Citizen introuvable : choisissez votre Data.p4k ci-dessous".into()),
                     None => Err(format!("Canal {} introuvable", cfg.canal)),
                     Some(i) => charge::load(i, &cfg.langue, &config::data_dir())
                         .map(|l| (i.clone(), l))
@@ -480,6 +480,28 @@ impl Plugin {
                     self.status = Status { state: "chargement", message: "Rechargement…".into() };
                     self.start_loading();
                 }
+                self.send_pi(ctx_id);
+            }
+            "chemin" => {
+                // Data.p4k choisi depuis n'importe quelle page : le canal est
+                // déduit du dossier (LIVE, PTU…), LIVE par défaut.
+                let Some(path) = payload["chemin"].as_str().map(str::trim).filter(|p| !p.is_empty()) else { return };
+                let path = std::path::PathBuf::from(path);
+                let dir = if path.is_dir() { path.clone() } else { path.parent().map(|p| p.to_path_buf()).unwrap_or_default() };
+                let canal = dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_ascii_uppercase())
+                    .filter(|n| install::CHANNELS.contains(&n.as_str()))
+                    .unwrap_or_else(|| "LIVE".into());
+                crate::log!("Chemin choisi pour {canal} : {}", path.display());
+                self.cfg.chemins.retain(|(c, _)| *c != canal);
+                self.cfg.chemins.push((canal.clone(), path));
+                if self.cfg.canal != "auto" && self.cfg.canal != canal {
+                    self.cfg.canal = "auto".into();
+                }
+                self.cfg.save();
+                self.status = Status { state: "chargement", message: "Lecture de Data.p4k…".into() };
+                self.start_loading();
                 self.send_pi(ctx_id);
             }
             "reconstruire" => {

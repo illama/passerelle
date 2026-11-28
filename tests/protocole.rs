@@ -100,6 +100,61 @@ impl Deck {
     }
 }
 
+/// Fausse installation dans « Program Files (x86) » (non détectée sous Linux).
+fn installation(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("passerelle-{tag}-{}", std::process::id()));
+    let live = root.join("Program Files (x86)").join("Roberts Space Industries").join("StarCitizen").join("LIVE");
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(
+        live.join("Data.p4k"),
+        p4k(&[
+            ("Data\\Libs\\Config\\defaultProfile.xml", PROFILE.as_bytes()),
+            ("Data\\Localization\\english\\global.ini", INI.as_bytes()),
+        ]),
+    )
+    .unwrap();
+    (root, live)
+}
+
+fn lancer(appdata: &std::path::Path) -> (std::process::Child, Deck) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let child = Command::new(env!("CARGO_BIN_EXE_passerelle"))
+        .args(["-port", &port.to_string(), "-pluginUUID", "TEST", "-registerEvent", "registerPlugin", "-info", "{}"])
+        .env("APPDATA", appdata)
+        .env("LOCALAPPDATA", appdata)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    (child, Deck { ws: tungstenite::accept(stream).unwrap() })
+}
+
+/// Jeu introuvable : on choisit Data.p4k depuis la page d'une simple touche.
+#[test]
+fn choix_du_data_p4k_depuis_une_page() {
+    let (root, live) = installation("choix");
+    let appdata = root.join("appdata");
+    std::fs::create_dir_all(&appdata).unwrap();
+    let (mut child, mut deck) = lancer(&appdata);
+    deck.expect("enregistrement", |v| v["event"] == "registerPlugin");
+    deck.send(json!({"event": "willAppear", "action": "org.illama.passerelle.fonction", "context": "F1",
+        "payload": {"controller": "Keypad", "settings": {"fonction": "spaceship_movement/v_toggle_landing_system"}}}));
+    deck.send(json!({"event": "sendToPlugin", "context": "F1", "payload": {"event": "pret"}}));
+    let st = deck.expect("statut en erreur", |v| v["payload"]["statut"]["etat"] == "erreur");
+    assert!(st["payload"]["statut"]["message"].as_str().unwrap().contains("Data.p4k"));
+
+    deck.send(json!({"event": "sendToPlugin", "context": "F1",
+        "payload": {"event": "chemin", "chemin": live.join("Data.p4k")}}));
+    deck.expect("titre une fois le jeu lu", |v| v["event"] == "setTitle" && v["payload"]["title"] == "Train\nd'atterrissage");
+    let cfg = std::fs::read_to_string(appdata.join("Passerelle").join("config.json")).unwrap();
+    assert!(cfg.contains("LIVE") && cfg.contains("Program Files (x86)"), "{cfg}");
+    deck.ws.close(None).ok();
+    let _ = child.wait();
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[test]
 fn dialogue_avec_le_stream_deck() {
     let root = std::env::temp_dir().join(format!("passerelle-proto-{}", std::process::id()));
