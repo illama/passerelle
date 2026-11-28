@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+  "id": "passerelle.bascule",
+  "items": [
+    { "key": "titre", "type": "text", "rect": [8, 8, 184, 32], "font": { "size": 20, "weight": 600 }, "alignment": "center", "color": "#ffffff", "text-overflow": "ellipsis" },
+    { "key": "touche", "type": "text", "rect": [8, 44, 184, 26], "font": { "size": 15, "weight": 400 }, "alignment": "center", "color": "#7fd8ff", "text-overflow": "ellipsis" },
+    { "key": "etat", "type": "bar", "rect": [50, 80, 100, 8], "value": 0, "range": { "min": 0, "max": 100 }, "bar_bg_c": "#2a3444", "bar_fill_c": "#3fd0ff", "border_w": 0 }
+  ]
+}

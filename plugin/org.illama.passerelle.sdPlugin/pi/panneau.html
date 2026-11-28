@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Passerelle — Panneau</title>
+<link rel="stylesheet" href="style.css">
+<script src="commun.js"></script>
+</head>
+<body>
+<div id="statut" class="statut">… Connexion</div>
+<h2>Jeu</h2>
+<div class="ligne"><label>Canal</label><select id="canal"></select></div>
+<div class="ligne"><label>Langue</label><select id="langue"></select></div>
+<p class="aide">« Langue du jeu » suit le réglage g_language de votre user.cfg. Les traductions placées dans data\Localization\&lt;langue&gt;\global.ini du dossier du canal sont reconnues.</p>
+<h2>Envoi des touches</h2>
+<div class="ligne"><label>Appui bref</label><input type="number" id="duree" min="20" max="500" step="10"></div>
+<p class="aide">Durée (ms) d'un appui bref. Augmentez-la si le jeu rate des appuis quand les images par seconde sont basses.</p>
+<h2>Installations trouvées</h2>
+<ul id="installs" class="installs"></ul>
+<h2>Chemins manuels</h2>
+<p class="aide">À utiliser seulement si votre installation n'est pas trouvée : choisissez le Data.p4k du canal.</p>
+<div id="chemins"></div>
+<div class="boutons">
+  <button id="reconstruire">Relire Data.p4k</button>
+</div>
+<script>
+const CANAUX = ["LIVE", "HOTFIX", "PTU", "EPTU", "TECH-PREVIEW"];
+const LANGUES = {
+  english: "Anglais", "french_(france)": "Français", "german_(germany)": "Allemand", "spanish_(spain)": "Espagnol",
+  "italian_(italy)": "Italien", "portuguese_(brazil)": "Portugais (Brésil)", "polish_(poland)": "Polonais",
+  "chinese_(simplified)": "Chinois simplifié", "japanese_(japan)": "Japonais", "korean_(south_korea)": "Coréen",
+};
+let config = null;
+const champs = {};
+
+function envoyerConfig() { if (config) PI.plugin({ event: "config", config }); }
+
+function options(select, valeurs, actuelle) {
+  select.textContent = "";
+  for (const [v, t] of valeurs) {
+    const o = el("option", "", t);
+    o.value = v;
+    if (v === actuelle) o.selected = true;
+    select.append(o);
+  }
+}
+
+for (const canal of CANAUX) {
+  const ligne = el("div", "ligne");
+  const lab = el("label", "", canal);
+  const zone = el("div");
+  ligne.append(lab, zone);
+  $("#chemins").append(ligne);
+  champs[canal] = champFichier(zone, ".p4k", "", (v) => {
+    if (!config) return;
+    config.chemins = config.chemins.filter(([c]) => c !== canal);
+    if (v) config.chemins.push([canal, v]);
+    envoyerConfig();
+  });
+}
+
+$("#canal").onchange = (e) => { config.canal = e.target.value; envoyerConfig(); };
+$("#langue").onchange = (e) => { config.langue = e.target.value; envoyerConfig(); };
+$("#duree").onchange = (e) => {
+  const v = Math.min(500, Math.max(20, parseInt(e.target.value, 10) || 60));
+  e.target.value = v;
+  config.duree_appui_ms = v;
+  envoyerConfig();
+};
+$("#reconstruire").onclick = () => PI.plugin({ event: "reconstruire" });
+
+PI.sur((p) => {
+  afficherStatut($("#statut"));
+  if (p.event !== "panneau") return;
+  config = p.config;
+  const trouves = (p.installations || []).map((i) => i.channel);
+  options($("#canal"), [["auto", "Automatique (LIVE en priorité)"], ...CANAUX.map((c) => [c, c + (trouves.includes(c) ? "" : " (absent)")])], config.canal);
+  const langues = new Set(["auto", "english", ...(p.langues || []), config.langue]);
+  options($("#langue"), [...langues].map((l) => [l, l === "auto" ? "Langue du jeu" : (LANGUES[l] || l)]), config.langue);
+  $("#duree").value = config.duree_appui_ms;
+  for (const c of CANAUX) champs[c].set((config.chemins.find(([x]) => x === c) || [])[1]);
+  const ul = $("#installs");
+  ul.textContent = "";
+  for (const i of p.installations || []) {
+    const li = el("li");
+    li.append(el("b", "", i.channel + " "), document.createTextNode((i.version || "") + " — " + i.dir));
+    ul.append(li);
+  }
+  if (!ul.children.length) ul.append(el("li", "", "Aucune installation trouvée."));
+});
+</script>
+</body>
+</html>

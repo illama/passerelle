@@ -1,0 +1,569 @@
+//! Logique du plugin : événements Stream Deck → actions du jeu.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::catalogue::{Action, Catalogue};
+use crate::charge;
+use crate::config::{self, Config};
+use crate::engine::{Engine, Plan, plan_for};
+use crate::install::{self, Install};
+use crate::keys::{self, Input};
+use crate::son::Son;
+
+pub const PREFIX: &str = "org.illama.passerelle.";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Fonction,
+    Bascule,
+    Molette,
+    Panneau,
+}
+
+impl Kind {
+    fn from_uuid(uuid: &str) -> Option<Self> {
+        Some(match uuid.strip_prefix(PREFIX)? {
+            "fonction" => Kind::Fonction,
+            "bascule" => Kind::Bascule,
+            "molette" => Kind::Molette,
+            "panneau" => Kind::Panneau,
+            _ => return None,
+        })
+    }
+}
+
+struct Ctx {
+    kind: Kind,
+    encoder: bool,
+    settings: Value,
+    pressed: Option<Instant>,
+}
+
+impl Ctx {
+    fn s(&self, key: &str) -> &str {
+        self.settings[key].as_str().unwrap_or_default()
+    }
+    fn auto_title(&self) -> bool {
+        self.settings["titreAuto"].as_bool().unwrap_or(true)
+    }
+}
+
+/// Messages internes venant des fils de travail.
+pub enum Internal {
+    Loaded { installs: Vec<Install>, result: Result<(Install, charge::Loaded), String> },
+    Tick,
+}
+
+#[derive(Default)]
+struct Status {
+    state: &'static str, // "chargement" | "pret" | "erreur"
+    message: String,
+}
+
+pub struct Plugin {
+    pub out: Vec<String>,
+    cfg: Config,
+    installs: Vec<Install>,
+    current: Option<Install>,
+    catalogue: Option<Arc<Catalogue>>,
+    /// Liste des fonctions déjà sérialisée pour les pages de réglage.
+    pi_groups: Option<Arc<String>>,
+    status: Status,
+    contexts: HashMap<String, Ctx>,
+    /// État des bascules, conservé quand on change de page du Stream Deck.
+    toggles: HashMap<String, usize>,
+    engine: Engine,
+    son: Son,
+    internal: Sender<Internal>,
+    loading: bool,
+    reload_again: bool,
+}
+
+fn wrap_title(label: &str, width: usize, lines: usize) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for word in label.split_whitespace() {
+        match out.last_mut() {
+            Some(l) if l.chars().count() + 1 + word.chars().count() <= width => {
+                l.push(' ');
+                l.push_str(word);
+            }
+            _ => out.push(word.to_string()),
+        }
+    }
+    if out.len() > lines {
+        out.truncate(lines);
+        if let Some(l) = out.last_mut() {
+            l.push('…');
+        }
+    }
+    out.join("\n")
+}
+
+impl Plugin {
+    pub fn new(engine: Engine, son: Son, internal: Sender<Internal>) -> Self {
+        let mut cfg = Config::load();
+        cfg.sanitize();
+        engine.set_stroke_ms(cfg.duree_appui_ms);
+        Self {
+            out: Vec::new(),
+            cfg,
+            installs: Vec::new(),
+            current: None,
+            catalogue: None,
+            pi_groups: None,
+            status: Status { state: "chargement", message: "Recherche de Star Citizen…".into() },
+            contexts: HashMap::new(),
+            toggles: HashMap::new(),
+            engine,
+            son,
+            internal,
+            loading: false,
+            reload_again: false,
+        }
+    }
+
+    fn send(&mut self, v: Value) {
+        self.out.push(v.to_string());
+    }
+
+    // -----------------------------------------------------------------------
+    // Chargement
+    // -----------------------------------------------------------------------
+
+    pub fn start_loading(&mut self) {
+        if self.loading {
+            self.reload_again = true;
+            return;
+        }
+        self.loading = true;
+        let cfg = self.cfg.clone();
+        let tx = self.internal.clone();
+        std::thread::Builder::new()
+            .name("passerelle-chargement".into())
+            .spawn(move || {
+                let installs = install::detect(&cfg.chemins);
+                let chosen = if cfg.canal == "auto" {
+                    installs.iter().find(|i| i.channel == "LIVE").or(installs.first())
+                } else {
+                    installs.iter().find(|i| i.channel == cfg.canal)
+                };
+                let result = match chosen {
+                    None if installs.is_empty() => Err("Star Citizen introuvable : indiquez le Data.p4k dans le panneau".into()),
+                    None => Err(format!("Canal {} introuvable", cfg.canal)),
+                    Some(i) => charge::load(i, &cfg.langue, &config::data_dir())
+                        .map(|l| (i.clone(), l))
+                        .map_err(|e| format!("Lecture de {} impossible : {e}", i.channel)),
+                };
+                let _ = tx.send(Internal::Loaded { installs, result });
+            })
+            .expect("fil de chargement");
+    }
+
+    pub fn on_internal(&mut self, msg: Internal) {
+        match msg {
+            Internal::Loaded { installs, result } => {
+                self.loading = false;
+                self.installs = installs;
+                match result {
+                    Ok((inst, loaded)) => {
+                        let c = loaded.catalogue;
+                        crate::log!(
+                            "{} {} : {} fonctions, langue {}, {} ({} ms)",
+                            inst.channel,
+                            inst.version,
+                            c.actions.len(),
+                            c.language,
+                            if loaded.from_cache { "cache" } else { "Data.p4k" },
+                            loaded.millis
+                        );
+                        self.status = Status {
+                            state: "pret",
+                            message: format!("{} {} · {} fonctions", inst.channel, inst.version, c.actions.len()),
+                        };
+                        self.pi_groups = Some(Arc::new(pi_groups(&c)));
+                        self.catalogue = Some(Arc::new(c));
+                        self.current = Some(inst);
+                    }
+                    Err(e) => {
+                        crate::log!("{e}");
+                        self.status = Status { state: "erreur", message: e };
+                    }
+                }
+                self.refresh_all();
+                if std::mem::take(&mut self.reload_again) {
+                    self.start_loading();
+                }
+            }
+            Internal::Tick => {
+                // Profil modifié en jeu, mise à jour, changement de langue : on recharge.
+                if self.loading {
+                    return;
+                }
+                let changed = match (&self.current, &self.catalogue) {
+                    (Some(i), Some(c)) => charge::signature(i, &charge::language(i, &self.cfg.langue)) != c.signature,
+                    _ => false,
+                };
+                if changed {
+                    crate::log!("Changement détecté, rechargement");
+                    self.start_loading();
+                }
+            }
+        }
+    }
+
+    fn force_rebuild(&mut self) {
+        for i in &self.installs {
+            let _ = std::fs::remove_file(config::data_dir().join(format!("catalogue-{}.json", i.channel.to_ascii_lowercase())));
+        }
+        self.status = Status { state: "chargement", message: "Lecture de Data.p4k…".into() };
+        self.start_loading();
+        self.refresh_all();
+    }
+
+    // -----------------------------------------------------------------------
+    // Résolution
+    // -----------------------------------------------------------------------
+
+    fn resolve(&self, id: &str) -> Option<(Action, Input, Plan)> {
+        let c = self.catalogue.as_ref()?;
+        let a = c.get(id)?;
+        let input = keys::parse(a.playable_binding()?)?;
+        let plan = plan_for(&a.mode, &c.mode_of(a), &input);
+        Some((a.clone(), input, plan))
+    }
+
+    fn label_of(&self, id: &str) -> Option<String> {
+        self.catalogue.as_ref()?.get(id).map(|a| a.label.clone())
+    }
+
+    // -----------------------------------------------------------------------
+    // Affichage (titres et écran des molettes)
+    // -----------------------------------------------------------------------
+
+    fn refresh_all(&mut self) {
+        let ids: Vec<String> = self.contexts.keys().cloned().collect();
+        for id in ids {
+            self.refresh(&id);
+        }
+    }
+
+    fn refresh(&mut self, ctx_id: &str) {
+        let Some(ctx) = self.contexts.get(ctx_id) else { return };
+        let (kind, encoder, auto) = (ctx.kind, ctx.encoder, ctx.auto_title());
+        let fonction = ctx.s("fonction").to_string();
+        let action = self.catalogue.as_ref().and_then(|c| c.get(&fonction)).cloned();
+        let key_txt = action
+            .as_ref()
+            .map(|a| a.playable_binding().map_or_else(|| "Non assignée".to_string(), keys::display))
+            .unwrap_or_default();
+
+        match kind {
+            Kind::Fonction | Kind::Bascule => {
+                let state = *self.toggles.get(ctx_id).unwrap_or(&0);
+                let label = match &action {
+                    Some(a) if kind == Kind::Bascule && a.states.len() >= 2 => a.states[state.min(a.states.len() - 1)].clone(),
+                    Some(a) => a.label.clone(),
+                    None if fonction.is_empty() => "Choisir".into(),
+                    None => "Introuvable".into(),
+                };
+                if kind == Kind::Bascule {
+                    self.send(json!({"event": "setState", "context": ctx_id, "payload": {"state": state}}));
+                }
+                if encoder {
+                    let mut payload = json!({"titre": label, "touche": key_txt});
+                    if kind == Kind::Bascule {
+                        payload["etat"] = json!({"value": state * 100});
+                    }
+                    self.send(json!({"event": "setFeedback", "context": ctx_id, "payload": payload}));
+                } else if auto {
+                    let title = if fonction.is_empty() { String::new() } else { wrap_title(&label, 10, 3) };
+                    self.send(json!({"event": "setTitle", "context": ctx_id, "payload": {"title": title}}));
+                }
+            }
+            Kind::Molette => {
+                let (g, d, a) = {
+                    let ctx = &self.contexts[ctx_id];
+                    (ctx.s("gauche").to_string(), ctx.s("droite").to_string(), ctx.s("appui").to_string())
+                };
+                let nom = self.contexts[ctx_id].s("nom").to_string();
+                let short = |id: &str, me: &Self| me.label_of(id).unwrap_or_else(|| if id.is_empty() { "—".into() } else { "?".into() });
+                let titre = if !nom.is_empty() { nom } else if !a.is_empty() { short(&a, self) } else { "Molette".into() };
+                let payload = json!({"titre": titre, "gauche": format!("◀ {}", short(&g, self)), "droite": format!("{} ▶", short(&d, self))});
+                self.send(json!({"event": "setFeedback", "context": ctx_id, "payload": payload}));
+            }
+            Kind::Panneau => {
+                let title = match self.status.state {
+                    "pret" => format!("{}\n{}", self.current.as_ref().map_or("", |i| i.channel.as_str()), self.catalogue.as_ref().map_or(0, |c| c.actions.len())),
+                    "chargement" => "Lecture…".into(),
+                    _ => "Erreur".into(),
+                };
+                if encoder {
+                    self.send(json!({"event": "setFeedback", "context": ctx_id, "payload": {"titre": "Passerelle", "touche": title.replace('\n', " · ")}}));
+                } else {
+                    self.send(json!({"event": "setTitle", "context": ctx_id, "payload": {"title": title}}));
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Événements Stream Deck
+    // -----------------------------------------------------------------------
+
+    pub fn on_message(&mut self, text: &str) {
+        let Ok(msg) = serde_json::from_str::<Value>(text) else { return };
+        let event = msg["event"].as_str().unwrap_or_default();
+        let ctx_id = msg["context"].as_str().unwrap_or_default().to_string();
+        let payload = &msg["payload"];
+        let now = Instant::now();
+
+        match event {
+            "willAppear" => {
+                let Some(kind) = msg["action"].as_str().and_then(Kind::from_uuid) else { return };
+                let encoder = payload["controller"].as_str() == Some("Encoder");
+                let settings = payload["settings"].clone();
+                self.contexts.insert(ctx_id.clone(), Ctx { kind, encoder, settings, pressed: None });
+                self.refresh(&ctx_id);
+            }
+            "willDisappear" => {
+                self.engine.release(&ctx_id);
+                self.contexts.remove(&ctx_id);
+            }
+            "didReceiveSettings" => {
+                if let Some(ctx) = self.contexts.get_mut(&ctx_id) {
+                    ctx.settings = payload["settings"].clone();
+                }
+                self.refresh(&ctx_id);
+            }
+            "keyDown" | "dialDown" => self.down(&ctx_id, now),
+            "keyUp" | "dialUp" => self.up(&ctx_id, now),
+            "touchTap" => {
+                self.down(&ctx_id, now);
+                self.up(&ctx_id, now);
+            }
+            "dialRotate" => self.rotate(&ctx_id, payload["ticks"].as_i64().unwrap_or(0)),
+            "propertyInspectorDidAppear" => self.send_pi(&ctx_id),
+            "sendToPlugin" => self.on_pi(&ctx_id, payload),
+            "systemDidWakeUp" => self.engine.release_all(),
+            _ => {}
+        }
+    }
+
+    fn play_sound(&self, ctx_id: &str) {
+        if let Some(ctx) = self.contexts.get(ctx_id) {
+            self.son.play(ctx.s("son"));
+        }
+    }
+
+    fn down(&mut self, ctx_id: &str, now: Instant) {
+        let Some(ctx) = self.contexts.get_mut(ctx_id) else { return };
+        ctx.pressed = Some(now);
+        let (kind, id) = match ctx.kind {
+            Kind::Fonction => (Kind::Fonction, ctx.s("fonction").to_string()),
+            Kind::Molette => (Kind::Molette, ctx.s("appui").to_string()),
+            _ => return,
+        };
+        if kind == Kind::Molette && id.is_empty() {
+            return;
+        }
+        match self.resolve(&id) {
+            Some((_, input, plan)) => {
+                self.engine.press(ctx_id, input, plan);
+                self.play_sound(ctx_id);
+            }
+            None => self.send(json!({"event": "showAlert", "context": ctx_id})),
+        }
+    }
+
+    fn up(&mut self, ctx_id: &str, now: Instant) {
+        let Some(ctx) = self.contexts.get_mut(ctx_id) else { return };
+        let held = ctx.pressed.take().map(|t| now.duration_since(t)).unwrap_or_default();
+        match ctx.kind {
+            Kind::Fonction | Kind::Molette => self.engine.release(ctx_id),
+            Kind::Panneau => {
+                self.force_rebuild();
+                self.send(json!({"event": "showOk", "context": ctx_id}));
+            }
+            Kind::Bascule => {
+                let long = Duration::from_secs_f64(ctx.settings["appuiLong"].as_f64().unwrap_or(1.0).clamp(0.2, 10.0));
+                let id = ctx.s("fonction").to_string();
+                let state = self.toggles.entry(ctx_id.to_string()).or_insert(0);
+                if held >= long {
+                    // Appui long : on resynchronise l'affichage sans rien envoyer au jeu.
+                    *state ^= 1;
+                    self.send(json!({"event": "showOk", "context": ctx_id}));
+                } else if let Some((_, input, plan)) = self.resolve(&id) {
+                    self.engine.tap(input, plan);
+                    *self.toggles.get_mut(ctx_id).unwrap() ^= 1;
+                    self.play_sound(ctx_id);
+                } else {
+                    self.send(json!({"event": "showAlert", "context": ctx_id}));
+                    return;
+                }
+                self.refresh(ctx_id);
+            }
+        }
+    }
+
+    fn rotate(&mut self, ctx_id: &str, ticks: i64) {
+        let Some(ctx) = self.contexts.get(ctx_id) else { return };
+        if ticks == 0 {
+            return;
+        }
+        let id = match ctx.kind {
+            Kind::Molette if ticks < 0 => ctx.s("gauche").to_string(),
+            Kind::Molette => ctx.s("droite").to_string(),
+            _ => return,
+        };
+        if let Some((_, input, plan)) = self.resolve(&id) {
+            // Une rotation est une suite d'appuis brefs, jamais un maintien.
+            let plan = if plan == Plan::Mirror { Plan::Stroke } else { plan };
+            self.engine.tap_n(input, plan, ticks.unsigned_abs() as u32);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Pages de réglage
+    // -----------------------------------------------------------------------
+
+    fn status_json(&self) -> Value {
+        json!({
+            "etat": self.status.state,
+            "message": self.status.message,
+            "canal": self.current.as_ref().map(|i| i.channel.clone()),
+            "version": self.current.as_ref().map(|i| i.version.clone()),
+            "langue": self.catalogue.as_ref().map(|c| c.language.clone()),
+        })
+    }
+
+    fn send_pi(&mut self, ctx_id: &str) {
+        let Some(ctx) = self.contexts.get(ctx_id) else { return };
+        if ctx.kind == Kind::Panneau {
+            let langues = self.current.as_ref().map(available_languages).unwrap_or_default();
+            let payload = json!({
+                "event": "panneau",
+                "statut": self.status_json(),
+                "config": self.cfg,
+                "installations": self.installs,
+                "langues": langues,
+            });
+            self.send(json!({"event": "sendToPropertyInspector", "context": ctx_id, "payload": payload}));
+            return;
+        }
+        // La liste des fonctions (plusieurs centaines de Ko) est insérée telle quelle.
+        let groups = self.pi_groups.clone();
+        let msg = format!(
+            r#"{{"event":"sendToPropertyInspector","context":{},"payload":{{"event":"catalogue","statut":{},"groupes":{}}}}}"#,
+            Value::from(ctx_id),
+            self.status_json(),
+            groups.as_deref().map_or("[]", String::as_str)
+        );
+        self.out.push(msg);
+    }
+
+    fn on_pi(&mut self, ctx_id: &str, payload: &Value) {
+        match payload["event"].as_str().unwrap_or_default() {
+            "pret" => self.send_pi(ctx_id),
+            "config" => {
+                let Ok(mut cfg) = serde_json::from_value::<Config>(payload["config"].clone()) else { return };
+                cfg.sanitize();
+                let reload = cfg.canal != self.cfg.canal || cfg.langue != self.cfg.langue || cfg.chemins != self.cfg.chemins;
+                self.engine.set_stroke_ms(cfg.duree_appui_ms);
+                cfg.save();
+                self.cfg = cfg;
+                if reload {
+                    self.status = Status { state: "chargement", message: "Rechargement…".into() };
+                    self.start_loading();
+                }
+                self.send_pi(ctx_id);
+            }
+            "reconstruire" => {
+                self.force_rebuild();
+                self.send_pi(ctx_id);
+            }
+            "essai" => {
+                // Bouton « Tester » de la page : joue la fonction une fois.
+                if let Some((_, input, plan)) = payload["fonction"].as_str().and_then(|id| self.resolve(id)) {
+                    self.engine.tap(input, plan);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn shutdown(&self) {
+        self.engine.release_all();
+    }
+}
+
+/// Dossiers de langue présents (archive : anglais ; dossier local : traductions).
+fn available_languages(i: &Install) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(i.dir.join("data").join("Localization"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join("global.ini").is_file())
+        .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    if !v.iter().any(|l| l == "english") {
+        v.insert(0, "english".into());
+    }
+    v
+}
+
+/// Fonctions regroupées par catégorie, au format compact attendu par les pages.
+fn pi_groups(c: &Catalogue) -> String {
+    let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+    for a in &c.actions {
+        let title = if a.category == a.group { a.group.clone() } else { format!("{} › {}", a.category, a.group) };
+        let binding = a.playable_binding();
+        let ok = binding.and_then(keys::parse).is_some();
+        let mut item = json!({
+            "id": a.id,
+            "l": a.label,
+            "k": binding.map(keys::display).unwrap_or_default(),
+            "m": a.mode,
+        });
+        if !a.description.is_empty() && a.description != a.label {
+            item["d"] = a.description.clone().into();
+        }
+        if a.toggle {
+            item["t"] = 1.into();
+        }
+        if !ok {
+            item["x"] = 1.into();
+        }
+        if a.states.len() >= 2 {
+            item["s"] = json!(a.states);
+        }
+        let other: Vec<String> = [("Joystick", &a.joystick), ("Manette", &a.gamepad)]
+            .iter()
+            .filter_map(|(n, b)| b.as_ref().map(|b| format!("{n} : {b}")))
+            .collect();
+        if !other.is_empty() {
+            item["o"] = other.join(" · ").into();
+        }
+        match groups.iter_mut().find(|(t, _)| *t == title) {
+            Some((_, v)) => v.push(item),
+            None => groups.push((title, vec![item])),
+        }
+    }
+    let arr: Vec<Value> = groups.into_iter().map(|(t, a)| json!({"g": t, "a": a})).collect();
+    Value::from(arr).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titres_sur_plusieurs_lignes() {
+        assert_eq!(wrap_title("Train d'atterrissage", 10, 3), "Train\nd'atterrissage");
+        assert_eq!(wrap_title("Puissance des boucliers avant", 10, 2), "Puissance\ndes…");
+    }
+}

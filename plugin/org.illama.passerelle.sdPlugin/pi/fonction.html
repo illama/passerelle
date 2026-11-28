@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Passerelle — Fonction</title>
+<link rel="stylesheet" href="style.css">
+<script src="commun.js"></script>
+</head>
+<body>
+<div id="statut" class="statut">… Connexion</div>
+<div class="ligne"><label>Fonction</label><div id="choix"></div></div>
+<div id="details" class="details"></div>
+<div class="ligne"><label>Son</label><div id="son"></div></div>
+<div class="ligne"><label></label><label class="case"><input type="checkbox" id="titre"> Nom de la fonction comme titre</label></div>
+<p class="aide">Passerelle reproduit le rythme attendu par le jeu : un appui bref, un appui long ou un double appui part tel quel, quelle que soit la durée de votre appui. Les fonctions « maintenues » suivent votre doigt.</p>
+<script>
+const sel = selecteur($("#choix"), { cle: "fonction", details: $("#details") });
+const son = champFichier($("#son"), ".wav,.mp3", "", (v) => PI.enregistrer({ son: v }));
+$("#titre").onchange = (e) => PI.enregistrer({ titreAuto: e.target.checked });
+PI.sur(() => {
+  afficherStatut($("#statut"));
+  son.set(PI.settings.son);
+  $("#titre").checked = PI.settings.titreAuto !== false;
+});
+</script>
+</body>
+</html>

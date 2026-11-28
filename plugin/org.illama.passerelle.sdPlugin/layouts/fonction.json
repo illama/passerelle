@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+  "id": "passerelle.fonction",
+  "items": [
+    { "key": "titre", "type": "text", "rect": [8, 14, 184, 34], "font": { "size": 20, "weight": 600 }, "alignment": "center", "color": "#ffffff", "text-overflow": "ellipsis" },
+    { "key": "touche", "type": "text", "rect": [8, 56, 184, 28], "font": { "size": 16, "weight": 400 }, "alignment": "center", "color": "#7fd8ff", "text-overflow": "ellipsis" }
+  ]
+}

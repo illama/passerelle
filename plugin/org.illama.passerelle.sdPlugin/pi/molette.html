@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Passerelle — Molette</title>
+<link rel="stylesheet" href="style.css">
+<script src="commun.js"></script>
+</head>
+<body>
+<div id="statut" class="statut">… Connexion</div>
+<div class="ligne"><label>Nom affiché</label><input type="text" id="nom" placeholder="Facultatif (ex. Zoom)"></div>
+<h2>Tourner à gauche</h2>
+<div class="ligne"><label>Fonction</label><div id="gauche"></div></div>
+<h2>Tourner à droite</h2>
+<div class="ligne"><label>Fonction</label><div id="droite"></div></div>
+<h2>Appuyer</h2>
+<div class="ligne"><label>Fonction</label><div id="appui"></div></div>
+<div id="details" class="details"></div>
+<div class="ligne"><label>Son (appui)</label><div id="son"></div></div>
+<p class="aide">Chaque cran de rotation envoie un appui. Idées : zoom avant / arrière, puissance moteurs / boucliers, cible suivante / précédente, vitesse limite + / −.</p>
+<script>
+selecteur($("#gauche"), { cle: "gauche" });
+selecteur($("#droite"), { cle: "droite" });
+selecteur($("#appui"), { cle: "appui", details: $("#details") });
+const son = champFichier($("#son"), ".wav,.mp3", "", (v) => PI.enregistrer({ son: v }));
+$("#nom").onchange = (e) => PI.enregistrer({ nom: e.target.value.trim() });
+PI.sur(() => {
+  afficherStatut($("#statut"));
+  son.set(PI.settings.son);
+  if (document.activeElement !== $("#nom")) $("#nom").value = PI.settings.nom || "";
+});
+</script>
+</body>
+</html>

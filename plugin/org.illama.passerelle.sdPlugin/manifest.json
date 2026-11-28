@@ -1,0 +1,131 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "org.illama.passerelle",
+  "Name": "Passerelle",
+  "Version": "1.0.0.0",
+  "Author": "illama",
+  "Description": "Commandes de Star Citizen sur le Stream Deck : touches, bascules et molettes, avec vos propres raccourcis lus directement dans le jeu. Passerelle n'est ni approuvé ni affilié à Cloud Imperium Games ; Star Citizen est une marque de Cloud Imperium Rights LLC.",
+  "URL": "https://github.com/illama/passerelle",
+  "Category": "Star Citizen",
+  "CategoryIcon": "images/categorie",
+  "Icon": "images/plugin",
+  "CodePathWin": "passerelle.exe",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "6.5"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "org.illama.passerelle.fonction",
+      "Name": "Fonction",
+      "Tooltip": "Déclenche une fonction du jeu avec le bon rythme (appui, appui long, double appui…).",
+      "Icon": "images/action-fonction",
+      "PropertyInspectorPath": "pi/fonction.html",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "Encoder": {
+        "layout": "layouts/fonction.json",
+        "TriggerDescription": {
+          "Push": "Déclencher",
+          "Touch": "Déclencher"
+        }
+      },
+      "States": [
+        {
+          "Image": "images/touche",
+          "TitleAlignment": "middle",
+          "FontSize": 11
+        }
+      ],
+      "SupportedInMultiActions": true
+    },
+    {
+      "UUID": "org.illama.passerelle.bascule",
+      "Name": "Bascule",
+      "Tooltip": "Fonction à deux états (train, lumières, verrouillage…). Appui long : resynchroniser l'affichage sans rien envoyer au jeu.",
+      "Icon": "images/action-bascule",
+      "PropertyInspectorPath": "pi/bascule.html",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "Encoder": {
+        "layout": "layouts/bascule.json",
+        "TriggerDescription": {
+          "Push": "Basculer (long : resynchroniser)",
+          "Touch": "Basculer"
+        }
+      },
+      "States": [
+        {
+          "Image": "images/bascule-off",
+          "TitleAlignment": "middle",
+          "FontSize": 11
+        },
+        {
+          "Image": "images/bascule-on",
+          "TitleAlignment": "middle",
+          "FontSize": 11
+        }
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false
+    },
+    {
+      "UUID": "org.illama.passerelle.molette",
+      "Name": "Molette",
+      "Tooltip": "Une fonction par sens de rotation et une à l'appui (zoom, puissance, cibles…).",
+      "Icon": "images/action-molette",
+      "PropertyInspectorPath": "pi/molette.html",
+      "Controllers": [
+        "Encoder"
+      ],
+      "Encoder": {
+        "layout": "layouts/molette.json",
+        "Icon": "images/action-molette",
+        "TriggerDescription": {
+          "Rotate": "Fonction gauche / droite",
+          "Push": "Fonction d'appui",
+          "Touch": "Fonction d'appui"
+        }
+      },
+      "States": [
+        {
+          "Image": "images/molette"
+        }
+      ]
+    },
+    {
+      "UUID": "org.illama.passerelle.panneau",
+      "Name": "Panneau",
+      "Tooltip": "Réglages de Passerelle (canal, langue, chemins). Appui : relire les raccourcis du jeu.",
+      "Icon": "images/action-panneau",
+      "PropertyInspectorPath": "pi/panneau.html",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "Encoder": {
+        "layout": "layouts/fonction.json",
+        "TriggerDescription": {
+          "Push": "Relire les raccourcis"
+        }
+      },
+      "States": [
+        {
+          "Image": "images/touche",
+          "TitleAlignment": "middle",
+          "FontSize": 11
+        }
+      ]
+    }
+  ]
+}

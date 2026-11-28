@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Passerelle — Bascule</title>
+<link rel="stylesheet" href="style.css">
+<script src="commun.js"></script>
+</head>
+<body>
+<div id="statut" class="statut">… Connexion</div>
+<div class="ligne"><label>Fonction</label><div id="choix"></div></div>
+<div id="details" class="details"></div>
+<div class="ligne"><label>Appui long</label><input type="number" id="long" min="0.2" max="10" step="0.1"></div>
+<div class="ligne"><label>Son</label><div id="son"></div></div>
+<div class="ligne"><label></label><label class="case"><input type="checkbox" id="titre"> Nom de l'état comme titre</label></div>
+<p class="aide">Appui court : envoie la fonction au jeu et change l'état affiché. Appui plus long que la durée ci-dessus (en secondes) : change seulement l'affichage, pour le remettre d'accord avec le jeu.</p>
+<script>
+const sel = selecteur($("#choix"), { cle: "fonction", details: $("#details"), filtreBascules: true });
+const son = champFichier($("#son"), ".wav,.mp3", "", (v) => PI.enregistrer({ son: v }));
+$("#titre").onchange = (e) => PI.enregistrer({ titreAuto: e.target.checked });
+$("#long").onchange = (e) => {
+  const v = Math.min(10, Math.max(0.2, parseFloat(e.target.value) || 1));
+  e.target.value = v;
+  PI.enregistrer({ appuiLong: v });
+};
+PI.sur(() => {
+  afficherStatut($("#statut"));
+  son.set(PI.settings.son);
+  $("#titre").checked = PI.settings.titreAuto !== false;
+  $("#long").value = PI.settings.appuiLong || 1;
+});
+</script>
+</body>
+</html>

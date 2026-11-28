@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+  "id": "passerelle.molette",
+  "items": [
+    { "key": "titre", "type": "text", "rect": [8, 6, 184, 30], "font": { "size": 19, "weight": 600 }, "alignment": "center", "color": "#ffffff", "text-overflow": "ellipsis" },
+    { "key": "gauche", "type": "text", "rect": [6, 46, 92, 44], "font": { "size": 14, "weight": 400 }, "alignment": "left", "color": "#7fd8ff", "text-overflow": "ellipsis" },
+    { "key": "droite", "type": "text", "rect": [102, 46, 92, 44], "font": { "size": 14, "weight": 400 }, "alignment": "right", "color": "#7fd8ff", "text-overflow": "ellipsis" }
+  ]
+}
