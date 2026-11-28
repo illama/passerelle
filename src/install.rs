@@ -192,7 +192,7 @@ fn launcher_paths() -> Vec<PathBuf> {
             if meta.is_dir() {
                 let name = e.file_name().to_string_lossy().to_ascii_lowercase();
                 // Caches du navigateur intégré : volumineux et inutiles.
-                if depth < 5 && !matches!(name.as_str(), "cache" | "code cache" | "gpucache" | "dawncache" | "grshadercache" | "shadercache" | "crashpad") {
+                if depth < 5 && !matches!(name.as_str(), "cache" | "code cache" | "gpucache" | "dawncache" | "grshadercache" | "shadercache" | "crashpad" | "service worker" | "blob_storage" | "dawngraphitecache" | "dawnwebgpucache") {
                     stack.push((path, depth + 1));
                 }
             } else if meta.len() < 32 << 20 {
@@ -200,8 +200,16 @@ fn launcher_paths() -> Vec<PathBuf> {
             }
         }
     }
+    // Petits fichiers d'abord (réglages, journaux), 96 Mo lus au plus.
+    files.sort_by_key(|f| std::fs::metadata(f).map_or(u64::MAX, |m| m.len()));
+    let mut budget: u64 = 96 << 20;
     let mut out = Vec::new();
     for f in files {
+        let len = std::fs::metadata(&f).map_or(0, |m| m.len());
+        if len > budget {
+            break;
+        }
+        budget -= len;
         if let Ok(bytes) = std::fs::read(&f) {
             let text = String::from_utf8_lossy(&bytes);
             out.extend(paths_in_text(&text));

@@ -236,6 +236,12 @@ fn dialogue_avec_le_stream_deck() {
     assert_eq!(pan["payload"]["installations"][0]["channel"], "LIVE");
     assert_eq!(pan["payload"]["config"]["duree_appui_ms"], 60);
 
+    // Molette sur l'autre calque du Galleon : jamais « willAppear », mais sa page s'ouvre.
+    deck.send(json!({"event": "propertyInspectorDidAppear", "action": "org.illama.passerelle.molette", "context": "CACHEE", "device": "D"}));
+    deck.send(json!({"event": "sendToPlugin", "action": "org.illama.passerelle.molette", "context": "CACHEE", "payload": {"event": "pret"}}));
+    let cat = deck.expect("page d'une molette non affichée", |v| v["context"] == "CACHEE" && v["payload"]["event"] == "catalogue");
+    assert_eq!(cat["payload"]["statut"]["etat"], "pret");
+
     // Fonction inconnue : alerte sur la touche.
     deck.send(json!({"event": "willAppear", "action": "org.illama.passerelle.fonction", "context": "F2",
         "payload": {"controller": "Keypad", "settings": {"fonction": "nulle/part"}}}));

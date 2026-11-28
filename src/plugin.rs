@@ -329,6 +329,17 @@ impl Plugin {
         let payload = &msg["payload"];
         let now = Instant::now();
 
+        // Action réglée alors qu'elle n'est pas affichée sur l'appareil (autre page,
+        // autre calque de molette du Galleon) : le logiciel n'a pas envoyé willAppear.
+        if matches!(event, "sendToPlugin" | "propertyInspectorDidAppear" | "didReceiveSettings")
+            && !ctx_id.is_empty()
+            && !self.contexts.contains_key(&ctx_id)
+            && let Some(kind) = msg["action"].as_str().and_then(Kind::from_uuid)
+        {
+            let settings = if payload["settings"].is_object() { payload["settings"].clone() } else { json!({}) };
+            self.contexts.insert(ctx_id.clone(), Ctx { kind, encoder: kind == Kind::Molette, settings, pressed: None });
+        }
+
         match event {
             "willAppear" => {
                 let Some(kind) = msg["action"].as_str().and_then(Kind::from_uuid) else { return };

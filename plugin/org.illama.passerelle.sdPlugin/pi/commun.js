@@ -22,6 +22,12 @@ const PI = {
     this.envoyer("setSettings", this.settings);
   },
   sur(fn) { this.ecouteurs.push(fn); },
+  // Une erreur dans un écouteur ne doit pas empêcher les autres (dont le statut).
+  diffuser(msg) {
+    for (const f of this.ecouteurs) {
+      try { f(msg); } catch (e) { console.error(e); }
+    }
+  },
 };
 
 window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionInfo) => {
@@ -33,13 +39,20 @@ window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionI
   PI.ws.onopen = () => {
     PI.ws.send(JSON.stringify({ event: registerEvent, uuid }));
     PI.plugin({ event: "pret" });
-    PI.ecouteurs.forEach((f) => f({ event: "settings" }));
+    PI.diffuser({ event: "settings" });
+    // Sans réponse du plugin, on le dit au lieu de rester sur « Connexion ».
+    setTimeout(() => { if (!PI.statut) PI.plugin({ event: "pret" }); }, 1500);
+    setTimeout(() => {
+      if (PI.statut) return;
+      PI.statut = { etat: "erreur", message: "Le plugin ne répond pas. Redémarrez l'application Stream Deck ; si ça continue, envoyez %APPDATA%\\Passerelle\\passerelle.log", muet: true };
+      PI.diffuser({ event: "injoignable" });
+    }, 5000);
   };
   PI.ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.event === "didReceiveSettings") {
       PI.settings = msg.payload.settings || {};
-      PI.ecouteurs.forEach((f) => f({ event: "settings" }));
+      PI.diffuser({ event: "settings" });
     } else if (msg.event === "sendToPropertyInspector") {
       const p = msg.payload || {};
       if (p.event === "catalogue") {
@@ -48,7 +61,7 @@ window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionI
         for (const g of PI.catalogue) for (const a of g.a) { a.g = g.g; PI.index.set(a.id.toLowerCase(), a); }
       }
       PI.statut = p.statut || PI.statut;
-      PI.ecouteurs.forEach((f) => f(p));
+      PI.diffuser(p);
     }
   };
 };
@@ -94,7 +107,7 @@ function afficherStatut(zone) {
   zone.className = "statut " + (s.etat || "");
   zone.textContent = s.etat === "pret" ? "✔ " + s.message : s.etat === "erreur" ? "⚠ " + s.message : "… " + s.message;
   // Jeu introuvable : on propose de choisir Data.p4k ici même.
-  if (s.etat === "erreur") {
+  if (s.etat === "erreur" && !s.muet) {
     const ligne = el("div", "fichier");
     ligne.style.marginTop = "6px";
     const fichier = el("input");
