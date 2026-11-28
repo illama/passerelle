@@ -73,6 +73,7 @@ pub static CHAMPS: &[Champ] = &[
     c!("actor.environment.external_temperature", "Temp. ext.", "Température extérieure", E, Fmt::Num("°C", 0, 1.0)),
     c!("actor.environment.breathable_atmosphere", "Air", "Atmosphère respirable", E, Fmt::Oui("Respirable", "Toxique")),
     c!("vehicle.state.name", "Vaisseau", "Nom du vaisseau", V, Fmt::Texte),
+    c!("vehicle.state.class_name", "Modèle", "Modèle du vaisseau", V, Fmt::Texte),
     c!("vehicle.state.manufacturer", "Constructeur", "Constructeur", V, Fmt::Texte),
     c!("vehicle.state.type", "Type", "Type de véhicule", V, Fmt::Choix(&[("SPACESHIP", "Vaisseau"), ("GROUND", "Terrestre"), ("GRAVLEV", "Gravlev"), ("BOAT", "Bateau")])),
     c!("vehicle.state.health", "Coque", "Intégrité de la coque", V, Fmt::Pct),
@@ -135,6 +136,8 @@ pub static CHAMPS: &[Champ] = &[
     c!("vehicle.state.annunciators.hit", "Impact", "Voyant impact", ALERTES, Fmt::Voyant),
     c!("vehicle.state.annunciators.misl", "Missile", "Alerte missile", ALERTES, Fmt::Voyant),
     c!("weapons.preset_name", "Préréglage", "Préréglage d'armes", ARMES, Fmt::Texte),
+    c!("weapons.pretes", "Armes prêtes", "Armes prêtes à tirer (sur le total)", ARMES, Fmt::Texte),
+    c!("weapons.alimentees", "Armes alim.", "Armes alimentées (sur le total)", ARMES, Fmt::Texte),
     c!("weapons.countermeasures.DECOY.amount", "Leurres", "Leurres restants", ARMES, Fmt::Num("", 0, 1.0)),
     c!("weapons.countermeasures.NOISE.amount", "Brouilleurs", "Brouilleurs restants", ARMES, Fmt::Num("", 0, 1.0)),
     c!("weapons.settings.gimbals_locked", "Cardans", "Cardans verrouillés", ARMES, Fmt::Oui("Verrouillés", "Libres")),
@@ -271,7 +274,13 @@ pub fn rendu(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
     }
     let Some((chemin_reel, v)) = snap.trouver(r.chemin) else {
         // Le jeu n'envoie le vaisseau, les armes et la tourelle qu'une fois assis au poste.
-        let raison = if r.chemin.starts_with("vehicle.") {
+        // Si la partie est bien reçue mais pas la valeur, c'est la version du jeu qui
+        // ne la fournit pas (coque et boucliers arrivent en 5.0).
+        let racine = r.chemin.split('.').next().unwrap_or_default();
+        let partie_recue = snap.values.keys().any(|k| k.split('.').next() == Some(racine));
+        let raison = if partie_recue && r.chemin != EVENEMENT {
+            "Non fourni"
+        } else if r.chemin.starts_with("vehicle.") {
             "Hors vaisseau"
         } else if r.chemin.starts_with("weapons.") {
             "Hors pilotage"
@@ -349,7 +358,7 @@ pub fn rendu(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
             out.clignote = cl;
             return out;
         }
-        (_, Val::Text(t)) => out.valeur = if t.is_empty() { "—".into() } else { t.clone() },
+        (_, Val::Text(t)) => out.valeur = if t.is_empty() { "—".into() } else { lisible(t) },
         (_, Val::Bool(b)) => out.valeur = if *b { "Oui" } else { "Non" }.into(),
         (_, Val::Num(n)) => {
             out.valeur = nombre(*n, 2);
@@ -367,6 +376,19 @@ pub fn rendu(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
         }
     }
     out
+}
+
+/// Nom interne du jeu → nom lisible :
+/// « RSI_Constellation_Andromeda_GS_960858779408 » → « RSI Constellation Andromeda GS ».
+pub fn lisible(t: &str) -> String {
+    let mut parts: Vec<&str> = t.split('_').filter(|p| !p.is_empty()).collect();
+    // Identifiant d'instance en fin de nom.
+    while parts.len() > 1 && parts.last().is_some_and(|p| p.len() >= 6 && p.chars().all(|c| c.is_ascii_digit())) {
+        parts.pop();
+    }
+    // Suffixes techniques des sièges et objets.
+    parts.retain(|p| !matches!(*p, "SCItem" | "SeatDashboard"));
+    parts.join(" ")
 }
 
 fn echapper(s: &str) -> String {
@@ -522,10 +544,26 @@ mod tests {
         // Organisation différente (autre version du jeu) : retrouvé par la fin du chemin.
         let autre = snap(&[("vehicle.shields.level", Val::Num(0.3))]);
         assert_eq!(rendu(&reg("vehicle.state.shields.level"), Some(&autre)).valeur, "30\u{202F}%");
-        assert_eq!(rendu(&reg("vehicle.state.name"), Some(&s)).valeur, "Hors vaisseau");
-        assert_eq!(rendu(&reg("weapons.preset_name"), Some(&s)).valeur, "Hors pilotage");
-        assert_eq!(rendu(&reg("actor.vitals.oxygen.current"), Some(&s)).valeur, "—");
+        let a_pied = snap(&[("actor.vitals.health.current", Val::Num(100.0))]);
+        assert_eq!(rendu(&reg("vehicle.state.name"), Some(&a_pied)).valeur, "Hors vaisseau");
+        assert_eq!(rendu(&reg("weapons.preset_name"), Some(&a_pied)).valeur, "Hors pilotage");
+        assert_eq!(rendu(&reg("actor.vitals.oxygen.current"), Some(&s)).valeur, "Non fourni");
         assert_eq!(rendu(&reg("vehicle.state.name"), None).niveau, Niveau::Absent);
+    }
+
+    #[test]
+    fn valeurs_reelles_4_10_3() {
+        // Extrait du diagnostic d'un Constellation Andromeda en 4.10.3 : pas de coque ni de boucliers.
+        let s = snap(&[
+            ("vehicle.state.name", Val::Text("RSI_Constellation_Andromeda_GS_960858779408".into())),
+            ("vehicle.state.flight.state.gear", Val::Text("DEPLOYED".into())),
+            ("actor.state.seat_name", Val::Text("RSI_Constellation_GS_Pilot_SCItem_SeatDashboard_960858779459".into())),
+        ]);
+        assert_eq!(rendu(&reg("vehicle.state.name"), Some(&s)).valeur, "RSI Constellation Andromeda GS");
+        assert_eq!(rendu(&reg("actor.state.seat_name"), Some(&s)).valeur, "RSI Constellation GS Pilot");
+        assert_eq!(rendu(&reg("vehicle.state.shields.level"), Some(&s)).valeur, "Non fourni");
+        assert_eq!(rendu(&reg("vehicle.state.health"), Some(&s)).valeur, "Non fourni");
+        assert_eq!(rendu(&reg("weapons.preset_name"), Some(&s)).valeur, "Hors pilotage");
     }
 
     #[test]

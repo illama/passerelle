@@ -388,7 +388,27 @@ impl Fusion {
         }
         // Valeurs dérivées utiles à l'affichage.
         add_percent(&mut values);
+        add_armes(&mut values);
         Snapshot { connected: true, values, events: self.events.clone() }
+    }
+}
+
+/// « 4/4 » armes prêtes à tirer et alimentées.
+fn add_armes(values: &mut HashMap<String, Val>) {
+    let mut total = 0;
+    let (mut pretes, mut alim) = (0, 0);
+    for (k, v) in values.iter() {
+        let Some(rest) = k.strip_prefix("weapons.weapons.") else { continue };
+        if rest.ends_with(".ready_to_fire") {
+            total += 1;
+            pretes += (v == &Val::Bool(true)) as u32;
+        } else if rest.ends_with(".is_powered") {
+            alim += (v == &Val::Bool(true)) as u32;
+        }
+    }
+    if total > 0 {
+        values.insert("weapons.pretes".into(), Val::Text(format!("{pretes}/{total}")));
+        values.insert("weapons.alimentees".into(), Val::Text(format!("{alim}/{total}")));
     }
 }
 
@@ -634,6 +654,31 @@ pub(crate) mod tests {
         assert_eq!(snap.get("vehicle.state.name"), Some(&Val::Text("AEGS Gladius".into())));
         assert_eq!(num("weapons.countermeasures.DECOY.amount"), Some(24.0));
         assert_eq!(snap.events[0].0, "ACTOR_ENTER_SEAT");
+    }
+
+
+    /// Trame réelle reçue de Star Citizen 4.10.3 LIVE (Constellation Andromeda, au sol).
+    const TRAME_4_10_3: &str = "1a83021280020a2b5253495f436f6e7374656c6c6174696f6e5f416e64726f6d6564615f47535f393630383538373739343038121e5253495f436f6e7374656c6c6174696f6e5f416e64726f6d6564615f4753200128013a1408011004180120012802300238014001480150014284010a0608011003180112470a04080110011204080110011a040801100122002a0030013a00420208014a0208015204080110015a0408011001600168017001780182010408011001880101920104080110011a310d7124243415efec7f3f220515cf8f91402a051d0000803f3500fc5e443d5074ab4045712424b44d5199993f55601e87424a100801100118012001280138014001480122c0010a024001222a0a224b4c57455f4c6173657252657065617465725f53355f393630383538373739343537100118012001222a0a224b4c57455f4c6173657252657065617465725f53355f393630383538373739363032100118012001222a0a224b4c57455f4c6173657252657065617465725f53355f393630383538373739353533100118012001222a0a224b4c57455f4c6173657252657065617465725f53355f3936303835383737393432331001180120012a04080110302a0408021005329e010a4b0a0a0d0000c842150000c842120a0d0000803f150000803f1a0a0d8552b142150000c842220a0d75ef7b42150000c8422a0a0d00001242150000c8423d2b5e6d4245320b803f4d0000803f1246080310011a3c5253495f436f6e7374656c6c6174696f6e5f47535f50696c6f745f53434974656d5f5365617444617368626f6172645f393630383538373739343539209dbc271a070dfdffa7411801";
+
+    #[test]
+    fn trame_reelle_4_10_3() {
+        let brut: Vec<u8> = (0..TRAME_4_10_3.len()).step_by(2).map(|i| u8::from_str_radix(&TRAME_4_10_3[i..i + 2], 16).unwrap()).collect();
+        let schema = fallback_schema();
+        let mut f = Fusion::default();
+        f.push(&schema, &brut, Instant::now());
+        let snap = f.snapshot(Instant::now());
+        assert_eq!(snap.get("vehicle.state.flight.state.gear"), Some(&Val::Text("DEPLOYED".into())));
+        assert_eq!(snap.get("vehicle.state.flight.state.is_landed"), Some(&Val::Bool(true)));
+        assert_eq!(snap.get("weapons.countermeasures.DECOY.amount"), Some(&Val::Num(48.0)));
+        assert_eq!(snap.get("weapons.countermeasures.NOISE.amount"), Some(&Val::Num(5.0)));
+        assert_eq!(snap.get("weapons.pretes"), Some(&Val::Text("4/4".into())));
+        assert_eq!(snap.get("vehicle.state.annunciators.wpn"), Some(&Val::Text("MINOR_ON".into())));
+        assert_eq!(snap.get("actor.state.uec_balance"), Some(&Val::Num(646685.0)));
+        assert_eq!(snap.get("actor.vitals.health.percent"), Some(&Val::Num(100.0)));
+        // 4.10.3 n'envoie ni coque ni boucliers, et aucun champ inconnu.
+        assert!(snap.get("vehicle.state.health").is_none());
+        assert!(!snap.values.keys().any(|k| k.contains("shields") || k.contains('#')), "{:?}", snap.values.keys().filter(|k| k.contains('#')).collect::<Vec<_>>());
+        assert_eq!(snap.values.len(), 129 + 2, "129 valeurs du diagnostic + 2 dérivées");
     }
 
     #[test]

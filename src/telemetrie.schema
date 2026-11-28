@@ -1,6 +1,8 @@
 # Schéma de secours de la télémétrie de Star Citizen (sc.game.telemetry.v1).
 # Utilisé seulement si la description intégrée à StarCitizen.exe est illisible.
 # Syntaxe : voir proto::parse_compact.
+# Les champs apparus en 5.0 (coque, boucliers, mode maître, portes) sont marqués « ? » :
+# absents en 4.10.3, ils ne doivent pas être complétés par une valeur nulle.
 
 enum DeployState { 0 DS_UNSPECIFIED; 1 DS_RETRACTED; 2 DS_DEPLOYING; 3 DS_DEPLOYED; 4 DS_RETRACTING; }
 enum VehicleType { 0 VT_UNSPECIFIED; 1 VT_SPACESHIP; 2 VT_GROUND; 3 VT_GRAVLEV; 4 VT_BOAT; }
@@ -39,7 +41,7 @@ msg MasterModeState { 1 mode MasterMode; 2 spooled bool; }
 msg VehicleState {
   1 name str; 2 class_name str; 3 manufacturer str; 4 type VehicleType; 5 lights_enabled bool;
   6 doors DoorState?; 7 annunciators Annunciators?; 8 flight Flight?; 9 power Power?; 10 shields Shields?;
-  11 health f32; 12 master_mode MasterModeState?;
+  11 health f32?; 12 master_mode MasterModeState?;
 }
 msg VehicleFrame { 2 state VehicleState; }
 msg WeaponsSettings { 1 fallback_convergence_distance bool; 2 magnified_ui bool; 3 precision_lines bool; 4 staggered_fire bool; 5 use_lag_pips bool; 6 use_single_pips bool; 7 use_fading_pips bool; 8 gimbals_locked bool; }

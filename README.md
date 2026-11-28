@@ -40,8 +40,12 @@ C'est le jeu qui fournit ces données : rien n'est lu en mémoire.
 | Aides de vol | couplé, ESP, compensation de gravité, G-safe, croisière, limiteur, assistances, stabilité, vent, IFCS, prédiction de trajectoire, amplification de lumière |
 | Alimentation | centrales, moteurs, armes, refroidisseurs, support de vie, gravité, capteurs, boucliers |
 | Voyants d'alerte | alimentation, armes, propulseurs, boucliers, refroidissement, quantum, radar, proximité, impact, missile |
-| Armes | préréglage, leurres et brouilleurs restants, cardans, tir alterné |
+| Armes | armes prêtes et alimentées (ex. 4/4), préréglage, leurres et brouilleurs restants, cardans, tir alterné |
 | Événements | mort, à terre, réapparition, assis / debout |
+
+**Selon la version du jeu :** en 4.10.3, le jeu n'envoie **pas encore la coque, les boucliers, le
+mode NAV/SCM ni les portes** (la touche affiche « Non fourni ») ; ils arrivent avec la 5.0.
+Les données du vaisseau et des armes ne sont envoyées qu'une fois **assis à un poste**.
 
 Toute autre valeur envoyée par le jeu (nouveautés d'un patch) apparaît aussi dans la liste.
 La description des données est lue dans `StarCitizen.exe` : un patch qui ajoute des
