@@ -25,6 +25,9 @@ pub const FRANCAIS: &str = "french_(france)";
 /// Traduction française communautaire (régénérée à chaque patch).
 const URL_FRANCAIS: &str =
     "https://raw.githubusercontent.com/Dymerz/StarCitizen-Localization/main/data/Localization/french_(france)/global.ini";
+/// Texte anglais de référence de la même source (même version que la traduction).
+const URL_REFERENCE: &str =
+    "https://raw.githubusercontent.com/Dymerz/StarCitizen-Localization/main/data/Localization/english/global.ini";
 const RAFRAICHIR_APRES: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
 
 /// Fichier de traduction hors de l'archive : posé par le joueur dans le dossier
@@ -33,6 +36,10 @@ fn local_ini(install: &Install, lang: &str, cache_dir: &Path) -> Option<PathBuf>
     let jeu = install.dir.join("data").join("Localization").join(lang).join("global.ini");
     let nous = passerelle_ini(cache_dir, lang);
     [jeu, nous].into_iter().find(|p| p.is_file())
+}
+
+fn reference_ini(cache_dir: &Path) -> PathBuf {
+    passerelle_ini(cache_dir, "english_reference")
 }
 
 fn passerelle_ini(cache_dir: &Path, lang: &str) -> PathBuf {
@@ -49,7 +56,9 @@ fn game_language(install: &Install) -> Option<String> {
 /// - sinon la langue demandée.
 pub fn language(install: &Install, wanted: &str) -> String {
     match wanted {
-        "auto" => game_language(install).filter(|l| l != "english").unwrap_or_else(|| FRANCAIS.into()),
+        // Interface en français : fonctions en français même si le jeu est en anglais.
+        "auto" if !crate::i18n::anglais() => game_language(install).filter(|l| l != "english").unwrap_or_else(|| FRANCAIS.into()),
+        "auto" => game_language(install).unwrap_or_else(|| "english".into()),
         "jeu" => game_language(install).unwrap_or_else(|| "english".into()),
         other => other.to_ascii_lowercase(),
     }
@@ -66,23 +75,29 @@ pub fn ensure_translation(install: &Install, lang: &str, cache_dir: &Path) {
     if jeu.is_file() {
         return;
     }
-    let dest = passerelle_ini(cache_dir, lang);
+    assurer(URL_FRANCAIS, &passerelle_ini(cache_dir, lang), "Traduction française");
+    assurer(URL_REFERENCE, &reference_ini(cache_dir), "Texte anglais de référence");
+}
+
+fn assurer(url: &str, dest: &Path, nom: &str) {
     let age = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-    if age(&dest).is_some_and(|a| a < RAFRAICHIR_APRES) {
+    if age(dest).is_some_and(|a| a < RAFRAICHIR_APRES) {
         return;
     }
     let essai = dest.with_extension("essai");
     if age(&essai).is_some_and(|a| a < std::time::Duration::from_secs(24 * 3600)) {
         return;
     }
-    let _ = std::fs::create_dir_all(dest.parent().unwrap_or(cache_dir));
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let _ = std::fs::write(&essai, b"");
-    match telecharger(URL_FRANCAIS, &dest) {
+    match telecharger(url, dest) {
         Ok(n) => {
-            crate::log!("Traduction française téléchargée ({} Ko)", n / 1024);
+            crate::log!("{nom} téléchargé ({} Ko)", n / 1024);
             let _ = std::fs::remove_file(&essai);
         }
-        Err(e) => crate::log!("Traduction française non téléchargée : {e}"),
+        Err(e) => crate::log!("{nom} non téléchargé : {e}"),
     }
 }
 
@@ -116,9 +131,10 @@ pub fn signature(install: &Install, lang: &str, cache_dir: &Path) -> String {
     let size = std::fs::metadata(&install.p4k).map_or(0, |m| m.len());
     let maps = install.actionmaps().map_or(0, |p| mtime(&p));
     format!(
-        "{SCHEMA}|{size}|{}|{maps}|{lang}|{}",
+        "{SCHEMA}|{size}|{}|{maps}|{lang}|{}|{}",
         mtime(&install.p4k),
-        local_ini(install, lang, cache_dir).map_or(0, |p| mtime(&p))
+        local_ini(install, lang, cache_dir).map_or(0, |p| mtime(&p)),
+        mtime(&reference_ini(cache_dir))
     )
 }
 
@@ -192,17 +208,20 @@ fn build(install: &Install, lang: &str, cache_dir: &Path) -> io::Result<Catalogu
         archive.read(e).ok().map(|b| catalogue::decode_text(&b))
     };
     let english = read_ini(2).map(|t| catalogue::parse_global_ini(&t, &wanted)).unwrap_or_default();
-    let primary: HashMap<String, String> = if lang == "english" {
-        HashMap::new()
+    let texte_langue: Option<String> = if lang == "english" {
+        None
     } else {
-        local_ini(install, lang, cache_dir)
-            .and_then(|p| std::fs::read(p).ok())
-            .map(|b| catalogue::decode_text(&b))
-            .or_else(|| read_ini(1))
-            .map(|t| catalogue::parse_global_ini(&t, &wanted))
-            .unwrap_or_default()
+        local_ini(install, lang, cache_dir).and_then(|p| std::fs::read(p).ok()).map(|b| catalogue::decode_text(&b)).or_else(|| read_ini(1))
     };
-    catalogue::localize(&mut actions, &primary, &english);
+    let primary = texte_langue.as_deref().map(|t| catalogue::parse_global_ini(t, &wanted)).unwrap_or_default();
+    // Clés absentes de la traduction (renommées d'une version à l'autre) : on
+    // retrouve la traduction par le texte anglais, grâce au fichier de référence
+    // qui accompagne la traduction communautaire.
+    let par_texte = match (texte_langue.as_deref(), std::fs::read(reference_ini(cache_dir))) {
+        (Some(trad), Ok(reference)) => catalogue::table_par_texte(&catalogue::decode_text(&reference), trad),
+        _ => HashMap::new(),
+    };
+    catalogue::localize(&mut actions, &primary, &english, &par_texte);
 
     let mut c = Catalogue {
         schema: SCHEMA,

@@ -185,10 +185,10 @@ fn fixed_name(token: &str) -> Option<&'static str> {
 
 fn token_display(token: &str) -> String {
     if let Some(n) = fixed_name(token) {
-        return n.to_string();
+        return crate::i18n::t(n);
     }
     if let Some(n) = token.strip_prefix("np_") {
-        return format!("Pavé {n}");
+        return crate::i18n::t(&format!("Pavé {n}"));
     }
     if let Some(k) = lookup(KEYS, token)
         && let Some(c) = crate::input::layout_char(k)

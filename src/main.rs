@@ -11,6 +11,7 @@ mod charge;
 mod config;
 mod cryxml;
 mod engine;
+mod i18n;
 mod input;
 mod install;
 mod journal;
@@ -103,6 +104,7 @@ fn main() {
     }
 
     journal::init();
+    i18n::init(&arg(&args, "-info").unwrap_or_default());
     let (Some(port), Some(uuid), Some(register)) = (arg(&args, "-port"), arg(&args, "-pluginUUID"), arg(&args, "-registerEvent")) else {
         log!("Arguments Stream Deck manquants : {args:?}");
         eprintln!("Passerelle se lance depuis l'application Stream Deck (ou : passerelle --lire <Data.p4k>).");

@@ -2,14 +2,14 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "org.illama.passerelle",
   "Name": "Passerelle",
-  "Version": "1.2.0.0",
+  "Version": "1.2.1.0",
   "Author": "illama",
   "Description": "Commandes de Star Citizen sur le Stream Deck : touches, bascules et molettes, avec vos propres raccourcis lus directement dans le jeu. Passerelle n'est ni approuvé ni affilié à Cloud Imperium Games ; Star Citizen est une marque de Cloud Imperium Rights LLC.",
   "URL": "https://github.com/illama/passerelle",
-  "Category": "Star Citizen",
+  "Category": "Passerelle",
   "CategoryIcon": "images/categorie",
   "Icon": "images/plugin",
-  "CodePathWin": "passerelle.exe",
+  "CodePath": "passerelle.exe",
   "SDKVersion": 2,
   "Software": {
     "MinimumVersion": "6.5"

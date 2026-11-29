@@ -1,7 +1,8 @@
 #!/bin/sh
 # Construit Passerelle pour Windows depuis Linux/WSL/macOS et produit
 #   dist/org.illama.passerelle.streamDeckPlugin   (double-clic pour installer)
-# Prérequis : rustup (cible x86_64-pc-windows-gnu), zig, cargo-zigbuild, python3 + Pillow.
+# Prérequis : rustup (cible x86_64-pc-windows-gnu), zig, cargo-zigbuild, python3 + Pillow,
+# et Node.js (npx) pour valider et empaqueter avec l'outil officiel d'Elgato.
 # Sous Windows : `cargo build --release` puis copier passerelle.exe dans le dossier .sdPlugin.
 set -eu
 cd "$(dirname "$0")"
@@ -26,7 +27,11 @@ open(path, "a").write("\n")
 PY
 
 rm -rf dist && mkdir -p dist
-python3 - "$PLUGIN" "dist/org.illama.passerelle.streamDeckPlugin" <<'PY'
+if command -v npx >/dev/null 2>&1; then
+    # Outil officiel d'Elgato : valide le manifeste puis crée le paquet.
+    npx --yes @elgato/cli@1.10.5 pack "$PLUGIN" -o dist -f --no-update-check --no-file-list
+else
+    python3 - "$PLUGIN" "dist/org.illama.passerelle.streamDeckPlugin" <<'PY'
 import sys, zipfile, pathlib
 src, out = pathlib.Path(sys.argv[1]), sys.argv[2]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -34,5 +39,6 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         if f.is_file():
             z.write(f, f"{src.name}/{f.relative_to(src).as_posix()}")
 PY
+fi
 (cd dist && sha256sum * > SHA256SUMS.txt)
 ls -l dist

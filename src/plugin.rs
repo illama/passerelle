@@ -98,6 +98,10 @@ pub struct Plugin {
     debut: Instant,
 }
 
+fn fr_en(fr: &str, en: &str) -> String {
+    if crate::i18n::anglais() { en } else { fr }.to_string()
+}
+
 fn wrap_title(label: &str, width: usize, lines: usize) -> String {
     let mut out: Vec<String> = Vec::new();
     for word in label.split_whitespace() {
@@ -131,7 +135,7 @@ impl Plugin {
             current: None,
             catalogue: None,
             pi_groups: None,
-            status: Status { state: "chargement", message: "Recherche de Star Citizen…".into() },
+            status: Status { state: "chargement", message: fr_en("Recherche de Star Citizen…", "Looking for Star Citizen…") },
             contexts: HashMap::new(),
             toggles: HashMap::new(),
             engine,
@@ -175,11 +179,14 @@ impl Plugin {
                     installs.iter().find(|i| i.channel == cfg.canal)
                 };
                 let result = match chosen {
-                    None if installs.is_empty() => Err("Star Citizen introuvable : choisissez votre Data.p4k ci-dessous".into()),
-                    None => Err(format!("Canal {} introuvable", cfg.canal)),
+                    None if installs.is_empty() => Err(fr_en(
+                        "Star Citizen introuvable : choisissez votre Data.p4k ci-dessous",
+                        "Star Citizen not found: choose your Data.p4k below",
+                    )),
+                    None => Err(format!("{} {}", fr_en("Canal introuvable :", "Channel not found:"), cfg.canal)),
                     Some(i) => charge::load(i, &cfg.langue, &config::data_dir())
                         .map(|l| (i.clone(), l))
-                        .map_err(|e| format!("Lecture de {} impossible : {e}", i.channel)),
+                        .map_err(|e| format!("{} {} : {e}", fr_en("Lecture impossible :", "Cannot read"), i.channel)),
                 };
                 let _ = tx.send(Internal::Loaded { installs, result });
             })
@@ -205,7 +212,7 @@ impl Plugin {
                         );
                         self.status = Status {
                             state: "pret",
-                            message: format!("{} {} · {} fonctions", inst.channel, inst.version, c.actions.len()),
+                            message: format!("{} {} · {} {}", inst.channel, inst.version, c.actions.len(), fr_en("fonctions", "functions")),
                         };
                         self.pi_groups = Some(Arc::new(pi_groups(&c)));
                         self.catalogue = Some(Arc::new(c));
@@ -277,7 +284,7 @@ impl Plugin {
         for i in &self.installs {
             let _ = std::fs::remove_file(config::data_dir().join(format!("catalogue-{}.json", i.channel.to_ascii_lowercase())));
         }
-        self.status = Status { state: "chargement", message: "Lecture de Data.p4k…".into() };
+        self.status = Status { state: "chargement", message: fr_en("Lecture de Data.p4k…", "Reading Data.p4k…") };
         self.start_loading();
         self.refresh_all();
     }
@@ -316,7 +323,7 @@ impl Plugin {
         let action = self.catalogue.as_ref().and_then(|c| c.get(&fonction)).cloned();
         let key_txt = action
             .as_ref()
-            .map(|a| a.playable_binding().map_or_else(|| "Non assignée".to_string(), keys::display))
+            .map(|a| a.playable_binding().map_or_else(|| crate::i18n::t("Non assignée"), keys::display))
             .unwrap_or_default();
 
         match kind {
@@ -325,8 +332,8 @@ impl Plugin {
                 let label = match &action {
                     Some(a) if kind == Kind::Bascule && a.states.len() >= 2 => a.states[state.min(a.states.len() - 1)].clone(),
                     Some(a) => a.label.clone(),
-                    None if fonction.is_empty() => "Choisir".into(),
-                    None => "Introuvable".into(),
+                    None if fonction.is_empty() => crate::i18n::t("Choisir"),
+                    None => crate::i18n::t("Introuvable"),
                 };
                 if kind == Kind::Bascule {
                     self.send(json!({"event": "setState", "context": ctx_id, "payload": {"state": state}}));
@@ -349,7 +356,7 @@ impl Plugin {
                 };
                 let nom = self.contexts[ctx_id].s("nom").to_string();
                 let short = |id: &str, me: &Self| me.label_of(id).unwrap_or_else(|| if id.is_empty() { "—".into() } else { "?".into() });
-                let titre = if !nom.is_empty() { nom } else if !a.is_empty() { short(&a, self) } else { "Molette".into() };
+                let titre = if !nom.is_empty() { nom } else if !a.is_empty() { short(&a, self) } else { crate::i18n::t("Molette") };
                 let payload = json!({"titre": titre, "gauche": format!("◀ {}", short(&g, self)), "droite": format!("{} ▶", short(&d, self))});
                 self.send(json!({"event": "setFeedback", "context": ctx_id, "payload": payload}));
             }
@@ -360,8 +367,8 @@ impl Plugin {
             Kind::Panneau => {
                 let title = match self.status.state {
                     "pret" => format!("{}\n{}", self.current.as_ref().map_or("", |i| i.channel.as_str()), self.catalogue.as_ref().map_or(0, |c| c.actions.len())),
-                    "chargement" => "Lecture…".into(),
-                    _ => "Erreur".into(),
+                    "chargement" => crate::i18n::t("Lecture…"),
+                    _ => crate::i18n::t("Erreur"),
                 };
                 if encoder {
                     self.send(json!({"event": "setFeedback", "context": ctx_id, "payload": {"titre": "Passerelle", "touche": title.replace('\n', " · ")}}));
@@ -576,7 +583,7 @@ impl Plugin {
                 cfg.save();
                 self.cfg = cfg;
                 if reload {
-                    self.status = Status { state: "chargement", message: "Rechargement…".into() };
+                    self.status = Status { state: "chargement", message: fr_en("Rechargement…", "Reloading…") };
                     self.start_loading();
                 }
                 self.send_pi(ctx_id);
@@ -599,7 +606,7 @@ impl Plugin {
                     self.cfg.canal = "auto".into();
                 }
                 self.cfg.save();
-                self.status = Status { state: "chargement", message: "Lecture de Data.p4k…".into() };
+                self.status = Status { state: "chargement", message: fr_en("Lecture de Data.p4k…", "Reading Data.p4k…") };
                 self.start_loading();
                 self.send_pi(ctx_id);
             }
@@ -639,8 +646,8 @@ impl Plugin {
             let mut r = affichage::rendu(&reg, snap.as_deref());
             if snap.is_none() && !reg.chemin.is_empty() {
                 r.valeur = match self.tele_etat.0 {
-                    telemetrie::Etat::Erreur(_) => "Erreur".into(),
-                    _ => "Hors jeu".into(),
+                    telemetrie::Etat::Erreur(_) => crate::i18n::t("Erreur"),
+                    _ => crate::i18n::t("Hors jeu"),
                 };
             }
             let msg = if ctx.encoder {
@@ -689,7 +696,11 @@ fn activer_telemetrie(installs: &[Install]) -> String {
             .creation_flags(0x0800_0000) // pas de fenêtre de console
             .status()
             .is_ok_and(|s| s.success());
-        faits.push(if ok { "variable GRPC_CLIENT_SERVER_ENABLED définie" } else { "échec de setx" }.to_string());
+        faits.push(if ok {
+            fr_en("variable GRPC_CLIENT_SERVER_ENABLED définie", "GRPC_CLIENT_SERVER_ENABLED variable set")
+        } else {
+            fr_en("échec de setx", "setx failed")
+        });
     }
     for i in installs {
         let cfg = i.user_cfg();
@@ -703,13 +714,20 @@ fn activer_telemetrie(installs: &[Install]) -> String {
         }
         nouveau.push_str("server.game.telemetry.enabled = 1\r\n");
         if std::fs::write(&cfg, nouveau).is_ok() {
-            faits.push(format!("user.cfg de {} complété", i.channel));
+            faits.push(format!("{} {}", fr_en("user.cfg complété :", "user.cfg updated:"), i.channel));
         }
     }
     if faits.is_empty() {
-        "Déjà activée.".into()
+        fr_en("Déjà activée.", "Already enabled.")
     } else {
-        format!("{}. Fermez complètement le jeu et le lanceur RSI (icône près de l'horloge comprise), puis relancez.", faits.join(", "))
+        format!(
+            "{}. {}",
+            faits.join(", "),
+            fr_en(
+                "Fermez complètement le jeu et le lanceur RSI (icône près de l'horloge comprise), puis relancez.",
+                "Fully close the game and the RSI Launcher (including its tray icon), then start them again."
+            )
+        )
     }
 }
 

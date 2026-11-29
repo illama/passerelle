@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::xml::Element;
 
 /// À incrémenter quand la forme du cache change.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Mode {
@@ -371,10 +371,41 @@ fn humanize(name: &str) -> String {
     s
 }
 
-pub fn localize(actions: &mut [Action], primary: &HashMap<String, String>, fallback: &HashMap<String, String>) {
+/// Texte anglais (minuscules) → traduction, pour les clés présentes dans les
+/// deux fichiers (référence anglaise et traduction de la même source).
+pub fn table_par_texte(reference: &str, traduction: &str) -> HashMap<String, String> {
+    let lire = |t: &str| -> HashMap<String, String> {
+        t.lines()
+            .filter_map(|l| {
+                let (k, v) = l.split_once('=')?;
+                let k = k.trim().trim_start_matches('\u{feff}');
+                let k = k.split(',').next().unwrap_or(k).to_ascii_lowercase();
+                (k.starts_with("ui_") && !v.trim().is_empty()).then(|| (k, v.trim().replace("\\n", " ")))
+            })
+            .collect()
+    };
+    let (en, tr) = (lire(reference), lire(traduction));
+    en.into_iter()
+        .filter_map(|(k, v)| {
+            let t = tr.get(&k)?;
+            (t != &v).then(|| (v.to_lowercase(), t.clone()))
+        })
+        .collect()
+}
+
+pub fn localize(
+    actions: &mut [Action],
+    primary: &HashMap<String, String>,
+    fallback: &HashMap<String, String>,
+    par_texte: &HashMap<String, String>,
+) {
     let tr = |s: &str| -> Option<String> {
         let k = loc_key(s)?;
-        primary.get(&k).or_else(|| fallback.get(&k)).filter(|v| !v.is_empty()).cloned()
+        if let Some(v) = primary.get(&k).filter(|v| !v.is_empty()) {
+            return Some(v.clone());
+        }
+        let anglais = fallback.get(&k).filter(|v| !v.is_empty())?;
+        Some(par_texte.get(&anglais.to_lowercase()).cloned().unwrap_or_else(|| anglais.clone()))
     };
     for a in actions {
         a.label = tr(&a.label).unwrap_or_else(|| humanize(&a.name));
@@ -480,12 +511,29 @@ mod tests {
         let fr = parse_global_ini("ui_gear,P=Train d'atterrissage\nui_deploy=Déployer\nautre=x\n", &wanted);
         let en = parse_global_ini("ui_gear=Landing gear\nui_boost=Boost\nui_cc=Spaceflight\n", &wanted);
         assert!(!fr.contains_key("autre"));
-        localize(&mut actions, &fr, &en);
+        localize(&mut actions, &fr, &en, &HashMap::new());
         assert_eq!(actions[0].label, "Train d'atterrissage");
         assert_eq!(actions[0].states[0], "Déployer");
         assert_eq!(actions[1].label, "Boost");
         assert_eq!(actions[1].category, "Spaceflight");
         assert_eq!(actions[2].label, "Chat"); // clé absente : nom humanisé
+    }
+
+    #[test]
+    fn traduction_par_le_texte_anglais() {
+        // Clé du jeu (« ui_CIIndustrialModeCycle ») absente de la traduction, qui
+        // connaît le même texte sous une autre clé (« ui_CIIndustrialMode »).
+        let (_, mut actions) = parse_profile(&parse_text(PROFILE).unwrap());
+        actions[0].label = "@ui_CIIndustrialModeCycle".into();
+        let wanted = wanted_keys(&actions);
+        let en = parse_global_ini("ui_CIIndustrialModeCycle=Cycle Industrial Operator Modes\n", &wanted);
+        let table = table_par_texte(
+            "ui_CIIndustrialMode,P=Cycle Industrial Operator Modes\nui_x=Same\n",
+            "ui_CIIndustrialMode,P=Changer mode opérateur industriel\nui_x=Same\n",
+        );
+        assert_eq!(table.len(), 1, "les textes identiques ne servent à rien");
+        localize(&mut actions, &HashMap::new(), &en, &table);
+        assert_eq!(actions[0].label, "Changer mode opérateur industriel");
     }
 
     #[test]
@@ -590,7 +638,7 @@ mod export {
             std::env::var(var).ok().and_then(|p| std::fs::read(p).ok()).map(|b| parse_global_ini(&decode_text(&b), &wanted)).unwrap_or_default()
         };
         let (fr, en) = (lire("PASSERELLE_INI_FR"), lire("PASSERELLE_INI_EN"));
-        localize(&mut actions, &fr, &en);
+        localize(&mut actions, &fr, &en, &HashMap::new());
         for a in &mut actions {
             for s in [&mut a.label, &mut a.description, &mut a.group, &mut a.category] {
                 *s = s.replace("\\n", " ").replace("  ", " ");

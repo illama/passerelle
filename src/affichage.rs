@@ -197,21 +197,22 @@ pub struct Rendu {
 
 /// Formatage d'un nombre à la française (espace fine pour les milliers, virgule).
 pub fn nombre(v: f64, dec: u8) -> String {
+    let (milliers, virgule, moins) = if crate::i18n::anglais() { (',', '.', '-') } else { ('\u{202F}', ',', '−') };
     let s = format!("{:.*}", dec as usize, v.abs());
     let (ent, frac) = s.split_once('.').map_or((s.as_str(), ""), |(a, b)| (a, b));
     let mut out = String::new();
     for (i, ch) in ent.chars().enumerate() {
         if i > 0 && (ent.len() - i) % 3 == 0 {
-            out.push('\u{202F}');
+            out.push(milliers);
         }
         out.push(ch);
     }
     if !frac.is_empty() {
-        out.push(',');
+        out.push(virgule);
         out.push_str(frac);
     }
     if v < 0.0 && out.chars().any(|c| c.is_ascii_digit() && c != '0') {
-        out.insert(0, '−');
+        out.insert(0, moins);
     }
     out
 }
@@ -243,7 +244,15 @@ impl<'a> Reglages<'a> {
     }
 }
 
+/// Rendu dans la langue de l'interface.
 pub fn rendu(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
+    let mut x = rendu_fr(r, snap);
+    x.titre = crate::i18n::t(&x.titre);
+    x.valeur = crate::i18n::t(&x.valeur);
+    x
+}
+
+fn rendu_fr(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
     let c = champ(r.chemin);
     let titre = r
         .titre
@@ -479,7 +488,7 @@ pub fn liste_pour_pi(snap: Option<&Snapshot>) -> Value {
     let mut groupes: Vec<(&str, Vec<Value>)> = Vec::new();
     for c in CHAMPS {
         let actuelle = snap.map(|s| rendu(&Reglages { chemin: c.chemin, titre: None, alerte_sous: None, alerte_sur: None, alerte_si: None }, Some(s)).valeur);
-        let item = json!({"id": c.chemin, "l": c.libelle, "k": actuelle.filter(|v| v != "—").unwrap_or_default(), "b": matches!(c.fmt, Fmt::Oui(..))});
+        let item = json!({"id": c.chemin, "l": crate::i18n::t(c.libelle), "k": actuelle.filter(|v| v != "—").unwrap_or_default(), "b": matches!(c.fmt, Fmt::Oui(..))});
         match groupes.iter_mut().find(|(g, _)| *g == c.groupe) {
             Some((_, v)) => v.push(item),
             None => groupes.push((c.groupe, vec![item])),
@@ -498,9 +507,9 @@ pub fn liste_pour_pi(snap: Option<&Snapshot>) -> Value {
             autres.push(json!({"id": k, "l": k, "k": v, "b": matches!(s.values[k], Val::Bool(_))}));
         }
     }
-    let mut out: Vec<Value> = groupes.into_iter().map(|(g, a)| json!({"g": g, "a": a})).collect();
+    let mut out: Vec<Value> = groupes.into_iter().map(|(g, a)| json!({"g": crate::i18n::t(g), "a": a})).collect();
     if !autres.is_empty() {
-        out.push(json!({"g": "Autres valeurs reçues du jeu", "a": autres}));
+        out.push(json!({"g": crate::i18n::t("Autres valeurs reçues du jeu"), "a": autres}));
     }
     Value::from(out)
 }
