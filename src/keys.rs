@@ -195,6 +195,25 @@ fn token_display(token: &str) -> String {
     {
         return c;
     }
+    // Disposition inconnue : caractères d'un clavier QWERTY.
+    let qwerty = match token {
+        "minus" => "-",
+        "equals" => "=",
+        "lbracket" => "[",
+        "rbracket" => "]",
+        "backslash" => "\\",
+        "semicolon" => ";",
+        "apostrophe" => "'",
+        "grave" => "`",
+        "comma" => ",",
+        "period" => ".",
+        "slash" => "/",
+        "oem_102" => "<",
+        _ => "",
+    };
+    if !qwerty.is_empty() {
+        return qwerty.to_string();
+    }
     token.to_uppercase()
 }
 

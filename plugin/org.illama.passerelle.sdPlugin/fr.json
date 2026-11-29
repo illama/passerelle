@@ -1,0 +1,54 @@
+{
+  "Name": "Passerelle",
+  "Description": "Commandes de Star Citizen sur le Stream Deck : touches, bascules et molettes, avec vos propres raccourcis lus directement dans le jeu. Passerelle n'est ni approuvé ni affilié à Cloud Imperium Games ; Star Citizen est une marque de Cloud Imperium Rights LLC.",
+  "org.illama.passerelle.fonction": {
+    "Name": "Fonction",
+    "Tooltip": "Déclenche une fonction du jeu avec le bon rythme (appui, appui long, double appui…).",
+    "Encoder": {
+      "TriggerDescription": {
+        "Push": "Déclencher",
+        "Touch": "Déclencher"
+      }
+    }
+  },
+  "org.illama.passerelle.bascule": {
+    "Name": "Bascule",
+    "Tooltip": "Fonction à deux états (train, lumières, verrouillage…). Appui long : resynchroniser l'affichage sans rien envoyer au jeu.",
+    "Encoder": {
+      "TriggerDescription": {
+        "Push": "Basculer (long : resynchroniser)",
+        "Touch": "Basculer"
+      }
+    }
+  },
+  "org.illama.passerelle.molette": {
+    "Name": "Molette",
+    "Tooltip": "Une fonction par sens de rotation et une à l'appui (zoom, puissance, cibles…).",
+    "Encoder": {
+      "TriggerDescription": {
+        "Rotate": "Fonction gauche / droite",
+        "Push": "Fonction d'appui",
+        "Touch": "Fonction d'appui"
+      }
+    }
+  },
+  "org.illama.passerelle.telemetrie": {
+    "Name": "Télémétrie",
+    "Tooltip": "Affiche une valeur du jeu en direct : santé, oxygène, radiation, boucliers, coque, carburant, vitesse, alertes…",
+    "Encoder": {
+      "TriggerDescription": {
+        "Push": "Fonction (facultative)",
+        "Touch": "Fonction (facultative)"
+      }
+    }
+  },
+  "org.illama.passerelle.panneau": {
+    "Name": "Panneau",
+    "Tooltip": "Réglages de Passerelle (canal, langue, chemins). Appui : relire les raccourcis du jeu.",
+    "Encoder": {
+      "TriggerDescription": {
+        "Push": "Relire les raccourcis"
+      }
+    }
+  }
+}

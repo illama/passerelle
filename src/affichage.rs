@@ -249,6 +249,9 @@ pub fn rendu(r: &Reglages, snap: Option<&Snapshot>) -> Rendu {
     let mut x = rendu_fr(r, snap);
     x.titre = crate::i18n::t(&x.titre);
     x.valeur = crate::i18n::t(&x.valeur);
+    if crate::i18n::anglais() {
+        x.valeur = x.valeur.replace("\u{202F}%", "%");
+    }
     x
 }
 
@@ -426,6 +429,12 @@ pub fn svg(r: &Rendu, phase: bool) -> String {
         _ => 17,
     };
     let titre = echapper(&r.titre);
+    let taille_titre = match r.titre.chars().count() {
+        0..=9 => 18,
+        10..=11 => 16,
+        12..=13 => 14,
+        _ => 12,
+    };
     if let Some(p) = r.pourcent {
         // Jauge circulaire de 270° : fond, puis portion remplie.
         let longueur = 2.0 * std::f64::consts::PI * 46.0 * 0.75;
@@ -434,16 +443,21 @@ pub fn svg(r: &Rendu, phase: bool) -> String {
             s,
             r##"<g transform="rotate(135 72 70)" fill="none" stroke-width="9" stroke-linecap="round"><circle cx="72" cy="70" r="46" stroke="#1d2a3a" stroke-dasharray="{longueur:.1} 999"/><circle cx="72" cy="70" r="46" stroke="{col}" stroke-dasharray="{rempli:.1} 999"/></g>"##
         );
-        let t = taille.min(30);
+        let t = match r.valeur.chars().count() {
+            0..=3 => 30,
+            4 => 25,
+            _ => 21,
+        };
         let _ = write!(
             s,
-            r##"<text x="72" y="{y}" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="{t}" font-weight="700" fill="#fff">{valeur}</text><text x="72" y="126" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="17" fill="#9fb8d0">{titre}</text>"##,
-            y = 70 + t / 3
+            r##"<text x="72" y="{y}" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="{t}" font-weight="700" fill="#fff">{valeur}</text><text x="72" y="126" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="{tt}" fill="#9fb8d0">{titre}</text>"##,
+            y = 70 + t / 3,
+            tt = taille_titre.min(17)
         );
     } else {
         let _ = write!(
             s,
-            r##"<text x="72" y="44" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="18" fill="#9fb8d0">{titre}</text><text x="72" y="{y}" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="{taille}" font-weight="700" fill="{fill}">{valeur}</text>"##,
+            r##"<text x="72" y="44" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="{taille_titre}" fill="#9fb8d0">{titre}</text><text x="72" y="{y}" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="{taille}" font-weight="700" fill="{fill}">{valeur}</text>"##,
             y = 88 + taille / 4,
             fill = if matches!(r.niveau, Niveau::Normal) { "#ffffff" } else { col }
         );
@@ -605,6 +619,40 @@ mod tests {
 mod apercu {
     use super::*;
     /// `PASSERELLE_APERCU=<dossier> cargo test apercu` : écrit des touches d'exemple.
+    /// `PASSERELLE_APERCU_EN=<dossier> cargo test apercu_anglais` : touches en anglais
+    /// (valeurs d'une vraie partie en 4.10.3), pour les visuels du Marketplace.
+    #[test]
+    fn apercu_anglais() {
+        let Ok(dir) = std::env::var("PASSERELLE_APERCU_EN") else { return };
+        crate::i18n::forcer(true);
+        let mut snap = crate::telemetrie::tests::snapshot_reel();
+        snap.values.insert("actor.environment.ambient_radiation_rate".into(), crate::proto::Val::Num(0.82));
+        snap.values.insert("vehicle.state.annunciators.misl".into(), crate::proto::Val::Text("MAJOR_ON".into()));
+        snap.values.insert("vehicle.state.flight.instruments.speed".into(), crate::proto::Val::Num(1215.0));
+        snap.values.insert("vehicle.state.flight.instruments.quantum_fuel".into(), crate::proto::Val::Num(0.18));
+        let ex: &[(&str, Option<f64>)] = &[
+            ("actor.vitals.health.current", None),
+            ("vehicle.state.flight.instruments.hydrogen_fuel", None),
+            ("vehicle.state.flight.instruments.quantum_fuel", None),
+            ("actor.environment.ambient_radiation_rate", Some(0.5)),
+            ("vehicle.state.annunciators.misl", None),
+            ("weapons.countermeasures.DECOY.amount", None),
+            ("vehicle.state.flight.state.gear", None),
+            ("vehicle.state.flight.settings.ifcs_coupled.enabled", None),
+            ("actor.state.uec_balance", None),
+            ("vehicle.state.flight.instruments.speed", None),
+            ("actor.vitals.thirst.current", None),
+            ("weapons.pretes", None),
+        ];
+        let mut ecran = Vec::new();
+        for (i, (chemin, sur)) in ex.iter().enumerate() {
+            let r = rendu(&Reglages { chemin, titre: None, alerte_sous: None, alerte_sur: *sur, alerte_si: None }, Some(&snap));
+            std::fs::write(format!("{dir}/tele{i:02}.svg"), svg(&r, false)).unwrap();
+            ecran.push(feedback(&r, false));
+        }
+        std::fs::write(format!("{dir}/ecrans.json"), serde_json::Value::from(ecran).to_string()).unwrap();
+    }
+
     #[test]
     fn apercu() {
         let Ok(dir) = std::env::var("PASSERELLE_APERCU") else { return };

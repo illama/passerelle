@@ -773,7 +773,9 @@ fn pi_groups(c: &Catalogue) -> String {
         }
         let other: Vec<String> = [("Joystick", &a.joystick), ("Manette", &a.gamepad)]
             .iter()
-            .filter_map(|(n, b)| b.as_ref().map(|b| format!("{n} : {b}")))
+            .filter_map(|(n, b)| {
+                b.as_ref().map(|b| if crate::i18n::anglais() { format!("{}: {b}", crate::i18n::t(n)) } else { format!("{n} : {b}") })
+            })
             .collect();
         if !other.is_empty() {
             item["o"] = other.join(" · ").into();
@@ -790,6 +792,27 @@ fn pi_groups(c: &Catalogue) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Données réelles pour les captures des pages de réglage :
+    /// `PASSERELLE_APERCU_PI=<dossier> PASSERELLE_PROFIL=… PASSERELLE_INI_EN=… PASSERELLE_INI_FR=… cargo test donnees_apercu`
+    #[test]
+    fn donnees_apercu() {
+        let (Ok(dir), Ok(profil)) = (std::env::var("PASSERELLE_APERCU_PI"), std::env::var("PASSERELLE_PROFIL")) else { return };
+        let root = crate::xml::parse_any(&std::fs::read(profil).unwrap()).unwrap();
+        for (langue, var) in [("en", "PASSERELLE_INI_EN"), ("fr", "PASSERELLE_INI_FR")] {
+            crate::i18n::forcer(langue == "en");
+            let (modes, mut actions) = crate::catalogue::parse_profile(&root);
+            let wanted = crate::catalogue::wanted_keys(&actions);
+            let ini = std::env::var(var).ok().and_then(|p| std::fs::read(p).ok()).map(|b| crate::catalogue::decode_text(&b)).unwrap_or_default();
+            let table = crate::catalogue::parse_global_ini(&ini, &wanted);
+            crate::catalogue::localize(&mut actions, &table, &HashMap::new(), &HashMap::new());
+            let mut c = Catalogue { modes: modes.into_iter().collect(), actions, ..Default::default() };
+            c.reindex();
+            std::fs::write(format!("{dir}/catalogue-{langue}.json"), pi_groups(&c)).unwrap();
+            let snap = crate::telemetrie::tests::snapshot_reel();
+            std::fs::write(format!("{dir}/telemetrie-{langue}.json"), crate::affichage::liste_pour_pi(Some(&snap)).to_string()).unwrap();
+        }
+    }
 
     #[test]
     fn titres_sur_plusieurs_lignes() {

@@ -78,6 +78,8 @@ relancez. En 5.0, c'est la ligne `server.game.telemetry.enabled = 1` dans `user.
 - Plusieurs touches peuvent partager un modificateur sans se gêner (Maj tenue par une touche
   n'est pas relâchée par une autre).
 
+Interface en **français ou en anglais**, selon la langue de l'application Stream Deck.
+
 ## Installation
 
 1. Téléchargez `org.illama.passerelle.streamDeckPlugin` depuis les

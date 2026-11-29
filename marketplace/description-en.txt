@@ -1,0 +1,20 @@
+Passerelle brings Star Citizen to your Stream Deck. Pick any of the 750+ game functions from a searchable list: it reads your own key bindings, sends the timing the game expects (tap, long press, double tap, hold) and shows live game telemetry on keys and dials.
+
+FEATURES
+- Function, Toggle, Dial and Telemetry actions, on keys and on Stream Deck + dials and touch strip
+- Reads the game files and your actionmaps.xml: custom bindings are picked up automatically
+- Exact activation timing, even when several functions share the same key
+- Live telemetry (Star Citizen 4.10.3+): health, oxygen, radiation, fuel, speed, landing gear, warning lights, countermeasures and 80+ more values, with gauges and colour alerts
+- Function names in the game language; community French translation supported
+- One native executable, nothing else to install
+
+REQUIREMENTS
+- Windows 10 or 11, Stream Deck 6.5 or later
+- Star Citizen (LIVE, PTU, EPTU, HOTFIX or Tech-Preview)
+- Telemetry: enable it once from the Telemetry action, then restart the game and the RSI Launcher
+
+NOTES
+- Passerelle sends keyboard and mouse input to the game. Functions bound only to a joystick or gamepad cannot be triggered.
+- With a French Stream Deck, Passerelle downloads the community French translation from GitHub once a week.
+
+Passerelle is a fan project inspired by Star Citizen. It is not endorsed by or affiliated with Cloud Imperium Games. Star Citizen is a trademark of Cloud Imperium Rights LLC.

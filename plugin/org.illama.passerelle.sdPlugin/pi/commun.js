@@ -32,6 +32,11 @@ const PI = {
 
 window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionInfo) => {
   PI.uuid = uuid;
+  try {
+    I18N.activer(((JSON.parse(info || "{}").application) || {}).language);
+  } catch (e) {
+    console.error(e);
+  }
   const ai = JSON.parse(actionInfo || "{}");
   PI.action = ai.action || "";
   PI.settings = (ai.payload && ai.payload.settings) || {};
@@ -99,7 +104,7 @@ const MODES = {
   hold_toggle: "Bascule (appui / relâchement)",
   smart_toggle: "Bascule intelligente",
 };
-const nomMode = (m) => MODES[m] || m;
+const nomMode = (m) => I18N.t(MODES[m] || m);
 
 function afficherStatut(zone) {
   const s = PI.statut;
@@ -233,7 +238,8 @@ function selecteur(conteneur, options) {
     if (!details) return;
     details.textContent = "";
     if (!a) return;
-    if (options.details) { options.details(details, a); return; }
+    // Rendu personnalisé (télémétrie) ; sinon détails d'une fonction du jeu.
+    if (options.rendu) { options.rendu(details, a); return; }
     details.append(el("b", "", a.l), el("div", "d", a.g));
     if (a.d) details.append(el("div", "d", a.d));
     details.append(el("span", "t" + (a.x ? " x" : ""), a.x ? "Aucune touche clavier/souris" : a.k + " · " + nomMode(a.m)));

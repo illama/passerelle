@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Passerelle — Télémétrie</title>
 <link rel="stylesheet" href="style.css">
+<script src="i18n.js"></script>
 <script src="commun.js"></script>
 </head>
 <body>
@@ -35,7 +36,8 @@ const choixChamp = selecteur($("#champ"), {
   source: () => champs,
   invite: "Choisir une valeur…",
   vide: "Liste en cours de chargement…",
-  details: (zone, a) => {
+  details: $("#detailsChamp"),
+  rendu: (zone, a) => {
     zone.append(el("b", "", a.l), el("div", "d", a.g));
     zone.append(el("span", "t", a.k ? "En ce moment : " + a.k : "Pas de valeur en ce moment"));
   },

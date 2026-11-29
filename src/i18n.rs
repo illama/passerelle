@@ -16,12 +16,20 @@ pub fn init(info_json: &str) {
 }
 
 pub fn anglais() -> bool {
+    #[cfg(test)]
+    if let Some(v) = FORCE.with(|f| f.get()) {
+        return v;
+    }
     ANGLAIS.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
+thread_local!(static FORCE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) });
+
+/// Langue imposée pour le fil de test courant seulement.
+#[cfg(test)]
 pub fn forcer(anglais: bool) {
-    ANGLAIS.store(anglais, Ordering::Relaxed);
+    FORCE.with(|f| f.set(Some(anglais)));
 }
 
 /// Texte traduit si l'interface est en anglais (inchangé sinon, ou s'il est inconnu).
@@ -55,6 +63,7 @@ fn en(fr: &str) -> Option<&'static str> {
         "Oui" => "Yes",
         "Non" => "No",
         "Autres valeurs reçues du jeu" => "Other values sent by the game",
+        "Manette" => "Gamepad",
         // Événements
         "Événement" => "Event",
         "Dernier événement (mort, à terre, siège…)" => "Last event (death, downed, seat…)",
@@ -294,11 +303,34 @@ mod tests {
         let mut manquants = Vec::new();
         for c in crate::affichage::CHAMPS {
             for s in [c.court, c.libelle, c.groupe] {
-                if en(s).is_none() && s.chars().any(|ch| !ch.is_ascii()) {
+                if en(s).is_none() && !s.is_ascii() {
                     manquants.push(s);
                 }
             }
         }
         assert!(manquants.is_empty(), "sans traduction : {manquants:?}");
+    }
+
+    #[test]
+    fn interface_en_anglais() {
+        use crate::affichage::{Reglages, rendu, nombre};
+        use crate::proto::Val;
+        forcer(true);
+        let snap = crate::telemetrie::Snapshot {
+            connected: true,
+            values: [("vehicle.state.shields.level".to_string(), Val::Num(0.3)), ("actor.state.uec_balance".to_string(), Val::Num(646685.0))]
+                .into_iter()
+                .collect(),
+            events: vec![],
+        };
+        let r = |c| Reglages { chemin: c, titre: None, alerte_sous: None, alerte_sur: None, alerte_si: None };
+        let b = rendu(&r("vehicle.state.shields.level"), Some(&snap));
+        assert_eq!((b.titre.as_str(), b.valeur.as_str()), ("Shields", "30%"));
+        assert_eq!(rendu(&r("actor.state.uec_balance"), Some(&snap)).valeur, "646,685");
+        assert_eq!(rendu(&r("vehicle.state.health"), Some(&snap)).valeur, "Not provided");
+        assert_eq!(nombre(-1.5, 1), "-1.5");
+        assert_eq!(crate::keys::display("lshift+np_7"), "L-Shift + Num 7");
+        forcer(false);
+        assert_eq!(crate::keys::display("lshift+np_7"), "Maj G + Pavé 7");
     }
 }
